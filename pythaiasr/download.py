@@ -105,6 +105,40 @@ DEFAULT_LOMASUB_ASR_FILENAMES = {
     "generation_config": "generation_config.json",
 }
 
+DEFAULT_TYPHOON_EDGE_ASR_URLS_INT8 = {
+    "encoder": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/encoder.int8.onnx",
+    "decoder_joint": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/decoder_joint.int8.onnx",
+    "ctc_head": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/ctc_head.int8.onnx",
+    "tokenizer": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/tokenizer.model",
+    "config": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/config.json",
+}
+
+DEFAULT_TYPHOON_EDGE_ASR_URLS_FP32 = {
+    "encoder": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/encoder.onnx",
+    "decoder_joint": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/decoder_joint.onnx",
+    "ctc_head": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/ctc_head.onnx",
+    "tokenizer": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/tokenizer.model",
+    "config": "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/config.json",
+}
+
+DEFAULT_TYPHOON_EDGE_ASR_URLS = DEFAULT_TYPHOON_EDGE_ASR_URLS_INT8
+
+DEFAULT_TYPHOON_EDGE_ASR_FILENAMES_INT8 = {
+    "encoder": "encoder.int8.onnx",
+    "decoder_joint": "decoder_joint.int8.onnx",
+    "ctc_head": "ctc_head.int8.onnx",
+    "tokenizer": "tokenizer.model",
+    "config": "config.json",
+}
+
+DEFAULT_TYPHOON_EDGE_ASR_FILENAMES_FP32 = {
+    "encoder": "encoder.onnx",
+    "decoder_joint": "decoder_joint.onnx",
+    "ctc_head": "ctc_head.onnx",
+    "tokenizer": "tokenizer.model",
+    "config": "config.json",
+}
+
 
 
 def get_pythaiasr_path() -> str:
@@ -618,5 +652,103 @@ def get_lomasub_asr_model_files(
             download_file(urls[key], path)
 
     return enc_path, dec_path, dec_past_path, tok_path, cfg_path, gen_cfg_path
+
+
+def get_typhoon_edge_asr_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "int8",
+    include_ctc: bool = False,
+    urls: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str, str, str, str]:
+    """
+    Ensure Typhoon ASR Edge ONNX model files are present.
+    Downloads them to `~/pythaiasr-data/pythaiasr-typhoon-asr-edge-onnx/` if missing.
+
+    :param model_dir: Custom directory to store or load model files.
+    :param precision: Model precision ("int8" default, or "fp32").
+    :param include_ctc: Whether to also download the auxiliary CTC head ONNX model.
+    :param urls: Custom dictionary with URLs for model files.
+    :return: Tuple of (encoder_path, decoder_joint_path, ctc_head_path, tokenizer_path, config_path)
+    """
+    precision = (precision or "int8").lower()
+    if precision not in ("int8", "fp32"):
+        raise ValueError(f"Unsupported precision for Typhoon ASR Edge: {precision}. Choose 'int8' or 'fp32'.")
+
+    if urls is None:
+        urls = DEFAULT_TYPHOON_EDGE_ASR_URLS_INT8 if precision == "int8" else DEFAULT_TYPHOON_EDGE_ASR_URLS_FP32
+
+    filenames = DEFAULT_TYPHOON_EDGE_ASR_FILENAMES_INT8 if precision == "int8" else DEFAULT_TYPHOON_EDGE_ASR_FILENAMES_FP32
+
+    if model_dir is None:
+        root_data = get_pythaiasr_path()
+        model_dir = os.path.join(root_data, "pythaiasr-typhoon-asr-edge-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    enc_path = os.path.join(model_dir, filenames["encoder"])
+    dec_path = os.path.join(model_dir, filenames["decoder_joint"])
+    ctc_path = os.path.join(model_dir, filenames["ctc_head"])
+    tok_path = os.path.join(model_dir, filenames["tokenizer"])
+    cfg_path = os.path.join(model_dir, filenames["config"])
+
+    all_needed = [enc_path, dec_path, tok_path]
+    if include_ctc:
+        all_needed.append(ctc_path)
+
+    if not all(os.path.exists(p) for p in all_needed):
+        cand_names = ["typhoon-asr-edge-onnx", "pythaiasr-typhoon-asr-edge-onnx"]
+        local_candidates = []
+        for name in cand_names:
+            local_candidates.append(os.path.abspath(name))
+            local_candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name)))
+
+        for candidate in local_candidates:
+            if os.path.isdir(candidate):
+                cand_files = {key: os.path.join(candidate, filenames[key]) for key in filenames}
+                needed_cand = [cand_files["encoder"], cand_files["decoder_joint"], cand_files["tokenizer"]]
+                if include_ctc:
+                    needed_cand.append(cand_files["ctc_head"])
+                if all(os.path.exists(p) for p in needed_cand):
+                    try:
+                        os.makedirs(model_dir, exist_ok=True)
+                        for key, dest in [
+                            ("encoder", enc_path),
+                            ("decoder_joint", dec_path),
+                            ("ctc_head", ctc_path),
+                            ("tokenizer", tok_path),
+                            ("config", cfg_path),
+                        ]:
+                            src = cand_files.get(key)
+                            if src and os.path.exists(src) and not os.path.exists(dest):
+                                shutil.copy2(src, dest)
+                    except OSError:
+                        return (
+                            cand_files["encoder"],
+                            cand_files["decoder_joint"],
+                            cand_files["ctc_head"],
+                            cand_files["tokenizer"],
+                            cand_files["config"],
+                        )
+                    break
+
+    keys_to_download = [
+        ("encoder", enc_path),
+        ("decoder_joint", dec_path),
+        ("tokenizer", tok_path),
+        ("config", cfg_path),
+    ]
+    if include_ctc:
+        keys_to_download.append(("ctc_head", ctc_path))
+
+    for key, path in keys_to_download:
+        if not os.path.exists(path) and key in urls:
+            download_file(urls[key], path)
+
+    return enc_path, dec_path, ctc_path, tok_path, cfg_path
 
 

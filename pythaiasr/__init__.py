@@ -30,6 +30,7 @@ from pythaiasr.download import (
     get_nemotron_asr_model_files,
     get_typhoon_nemotron_asr_model_files,
     get_lomasub_asr_model_files,
+    get_typhoon_edge_asr_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -60,6 +61,10 @@ from pythaiasr.lomasub import (
     WhisperBPETokenizer,
     extract_whisper_features,
 )
+from pythaiasr.typhoon_edge import (
+    TyphoonASREdge,
+    TyphoonEdgeASR,
+)
 from pythaiasr.diarization import (
     Diarization,
     NemotronDiarization,
@@ -85,6 +90,7 @@ class ASR:
         
         **Options for model**
             * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (offline & realtime)
+            * *typhoon_asr_edge* / *typhoon-asr-edge* (INT8) / *typhoon_asr_edge_fp32* / *pythainlp/pythaiasr-typhoon-asr-edge-onnx* (FP32) - Typhoon ASR Edge FastConformer TDT+CTC ONNX models
             * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models
             * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
             * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
@@ -132,6 +138,14 @@ class ASR:
             "lomasub-open-fp32",
             "pythainlp/pythaiasr-lomasub-open-onnx-int4",
             "pythainlp/pythaiasr-lomasub-open-onnx",
+            "typhoon_asr_edge",
+            "typhoon-asr-edge",
+            "typhoon_asr_edge_int8",
+            "typhoon-asr-edge-int8",
+            "typhoon_asr_edge_fp32",
+            "typhoon-asr-edge-fp32",
+            "pythainlp/pythaiasr-typhoon-asr-edge-onnx",
+            "pythainlp/pythaiasr-typhoon-asr-edge-onnx-int8",
         ]
         self.whisper_models = [
             "biodatlab/whisper-small-th-combined",
@@ -173,10 +187,21 @@ class ASR:
             "pythainlp/pythaiasr-lomasub-open-onnx-int4",
             "pythainlp/pythaiasr-lomasub-open-onnx",
         ]
+        self.typhoon_edge_models = [
+            "typhoon_asr_edge",
+            "typhoon-asr-edge",
+            "typhoon_asr_edge_int8",
+            "typhoon-asr-edge-int8",
+            "typhoon_asr_edge_fp32",
+            "typhoon-asr-edge-fp32",
+            "pythainlp/pythaiasr-typhoon-asr-edge-onnx",
+            "pythainlp/pythaiasr-typhoon-asr-edge-onnx-int8",
+        ]
         assert self.model_name in self.support_model, f"Model {self.model_name} is not in supported models: {self.support_model}"
         self.lm = lm
 
         self.is_typhoon = self.model_name in self.typhoon_models
+        self.is_typhoon_edge = self.model_name in self.typhoon_edge_models
         self.is_nemotron = self.model_name in self.nemotron_models
         self.is_lomasub = self.model_name in self.lomasub_models
         self.is_whisper = self.model_name in self.whisper_models
@@ -184,6 +209,17 @@ class ASR:
         if self.is_typhoon:
             dev = device if device is not None else "auto"
             self.model = FastConformerRNNT(device=dev)
+            self.device = dev
+            return
+
+        if self.is_typhoon_edge:
+            dev = device if device is not None else "auto"
+            prec = (
+                "fp32"
+                if ("fp32" in self.model_name or self.model_name == "pythainlp/pythaiasr-typhoon-asr-edge-onnx")
+                else "int8"
+            )
+            self.model = TyphoonASREdge(device=dev, precision=prec)
             self.device = dev
             return
 
@@ -271,6 +307,13 @@ class ASR:
             return self.model.transcribe(
                 data,
                 sample_rate=sampling_rate,
+                return_timestamps=use_timestamps,
+            )
+
+        if getattr(self, "is_typhoon_edge", False):
+            return self.model.transcribe(
+                data,
+                sampling_rate=sampling_rate,
                 return_timestamps=use_timestamps,
             )
 
@@ -635,6 +678,8 @@ __all__ = [
     "extract_speaker_dict",
     "FastConformerRNNT",
     "TyphoonASR",
+    "TyphoonASREdge",
+    "TyphoonEdgeASR",
     "RealtimeStreamASR",
     "StreamingTranscriber",
     "NemotronStreamingASR",
@@ -663,6 +708,7 @@ __all__ = [
     "get_nemotron_asr_model_files",
     "get_typhoon_nemotron_asr_model_files",
     "get_lomasub_asr_model_files",
+    "get_typhoon_edge_asr_model_files",
     "download_file",
 ]
 
