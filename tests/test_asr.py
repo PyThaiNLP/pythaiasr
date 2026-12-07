@@ -27,13 +27,18 @@ from pythaiasr import (
     TyphoonNemotronASR,
     TyphoonNemotronStreamASR,
     RealtimeStreamTyphoonNemotron,
+    LomasubWhisperASR,
+    LomasubASR,
+    WhisperBPETokenizer,
     get_pythaiasr_path,
     get_typhoon_model_files,
     get_nemotron_asr_model_files,
     get_typhoon_nemotron_asr_model_files,
+    get_lomasub_asr_model_files,
     extract_features,
     extract_nemotron_features,
     extract_typhoon_nemotron_features,
+    extract_whisper_features,
     load_audio,
 )
 
@@ -624,6 +629,84 @@ class TestKhaveePackage(unittest.TestCase):
             # Backward compatibility alias: nemotron_asr
             engine_alias = ASR(model="nemotron_asr")
             self.assertTrue(engine_alias.is_nemotron)
+
+    def test_whisper_feature_extraction(self):
+        """Test pure-NumPy Whisper 80-mel log spectrogram extraction."""
+        sr = 16000
+        audio = np.sin(2 * np.pi * 440 * np.linspace(0, 1.0, sr, dtype=np.float32))
+        feats = extract_whisper_features(audio, sample_rate=sr)
+        self.assertEqual(feats.shape, (1, 80, 3000))
+        self.assertEqual(feats.dtype, np.float32)
+        self.assertTrue(np.isfinite(feats).all())
+
+    def test_asr_class_lomasub_dispatch(self):
+        """Test that ASR class correctly dispatches Lomasub INT4 and FP32 ONNX models."""
+        from unittest.mock import MagicMock, patch
+        with patch("pythaiasr.LomasubWhisperASR") as mock_engine_class:
+            mock_inst = MagicMock()
+            mock_inst.transcribe.return_value = "ทดสอบ"
+            mock_engine_class.return_value = mock_inst
+
+            # Default Lomasub alias -> INT4
+            engine = ASR(model="lomasub_open", device="cpu")
+            self.assertTrue(engine.is_lomasub)
+            self.assertFalse(engine.is_whisper)
+            mock_engine_class.assert_called_with(device="cpu", precision="int4")
+
+            out = engine(np.zeros(16000, dtype=np.float32))
+            self.assertEqual(out, "ทดสอบ")
+            mock_inst.transcribe.assert_called_once()
+
+            # Explicit HF INT4 repo -> INT4
+            ASR(model="pythainlp/pythaiasr-lomasub-open-onnx-int4", device="cpu")
+            mock_engine_class.assert_called_with(device="cpu", precision="int4")
+
+            # Explicit HF FP32 repo -> FP32
+            ASR(model="pythainlp/pythaiasr-lomasub-open-onnx", device="cpu")
+            mock_engine_class.assert_called_with(device="cpu", precision="fp32")
+
+            # FP32 alias -> FP32
+            ASR(model="lomasub_open_fp32", device="cpu")
+            mock_engine_class.assert_called_with(device="cpu", precision="fp32")
+
+    def test_lomasub_onnx_inference(self):
+        """Test Lomasub Open INT4 ONNX end-to-end transcription if local models exist."""
+        try:
+            import onnxruntime  # noqa: F401
+        except ImportError:
+            self.skipTest("onnxruntime is not installed")
+
+        local_dir = os.path.join(".", "lomasub-open-onnx-int4")
+        enc = os.path.join(local_dir, "encoder_model.onnx")
+        dec = os.path.join(local_dir, "decoder_model.onnx")
+        dec_past = os.path.join(local_dir, "decoder_with_past_model.onnx")
+        tok = os.path.join(local_dir, "tokenizer.json")
+        cfg = os.path.join(local_dir, "config.json")
+        gen_cfg = os.path.join(local_dir, "generation_config.json")
+
+        if not all(os.path.exists(p) for p in (enc, dec, dec_past, tok)):
+            self.skipTest("Local Lomasub INT4 ONNX model files not found")
+
+        model = LomasubWhisperASR(
+            encoder_path=enc,
+            decoder_path=dec,
+            decoder_with_past_path=dec_past,
+            tokenizer_path=tok,
+            config_path=cfg,
+            generation_config_path=gen_cfg,
+            device="cpu",
+        )
+        if os.path.exists(file):
+            text = model.transcribe(file)
+            self.assertIsInstance(text, str)
+            self.assertIn("การเดินทางย้อนเวลา", text)
+
+            res = model.transcribe(file, return_timestamps=True)
+            self.assertIsInstance(res, dict)
+            self.assertIn("text", res)
+            self.assertIn("chunks", res)
+            self.assertIn("timestamps", res)
+            self.assertTrue(len(res["chunks"]) > 0)
 
 
 if __name__ == '__main__':

@@ -29,6 +29,7 @@ from pythaiasr.download import (
     get_nemotron_diarization_model_files,
     get_nemotron_asr_model_files,
     get_typhoon_nemotron_asr_model_files,
+    get_lomasub_asr_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -52,6 +53,12 @@ from pythaiasr.typhoon_nemotron_asr import (
     TyphoonNemotronStreamASR,
     RealtimeStreamTyphoonNemotron,
     extract_typhoon_nemotron_features,
+)
+from pythaiasr.lomasub import (
+    LomasubWhisperASR,
+    LomasubASR,
+    WhisperBPETokenizer,
+    extract_whisper_features,
 )
 from pythaiasr.diarization import (
     Diarization,
@@ -79,6 +86,7 @@ class ASR:
         **Options for model**
             * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (offline & realtime)
             * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models
+            * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
             * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])
@@ -115,6 +123,15 @@ class ASR:
             "wannaphong/nemotron-3.5-asr-streaming-0.6b-onnx-int4",
             "wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx",
             "wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx",
+            "lomasub",
+            "lomasub_open",
+            "lomasub-open",
+            "lomasub_open_int4",
+            "lomasub-open-int4",
+            "lomasub_open_fp32",
+            "lomasub-open-fp32",
+            "pythainlp/pythaiasr-lomasub-open-onnx-int4",
+            "pythainlp/pythaiasr-lomasub-open-onnx",
         ]
         self.whisper_models = [
             "biodatlab/whisper-small-th-combined",
@@ -145,11 +162,23 @@ class ASR:
             "wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx",
             "wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx",
         ]
+        self.lomasub_models = [
+            "lomasub",
+            "lomasub_open",
+            "lomasub-open",
+            "lomasub_open_int4",
+            "lomasub-open-int4",
+            "lomasub_open_fp32",
+            "lomasub-open-fp32",
+            "pythainlp/pythaiasr-lomasub-open-onnx-int4",
+            "pythainlp/pythaiasr-lomasub-open-onnx",
+        ]
         assert self.model_name in self.support_model, f"Model {self.model_name} is not in supported models: {self.support_model}"
         self.lm = lm
 
         self.is_typhoon = self.model_name in self.typhoon_models
         self.is_nemotron = self.model_name in self.nemotron_models
+        self.is_lomasub = self.model_name in self.lomasub_models
         self.is_whisper = self.model_name in self.whisper_models
 
         if self.is_typhoon:
@@ -162,6 +191,17 @@ class ASR:
             dev = device if device is not None else "auto"
             prec = "fp32" if "fp32" in self.model_name else "int4"
             self.model = NemotronStreamingASR(device=dev, precision=prec)
+            self.device = dev
+            return
+
+        if self.is_lomasub:
+            dev = device if device is not None else "auto"
+            prec = (
+                "fp32"
+                if ("fp32" in self.model_name or self.model_name == "pythainlp/pythaiasr-lomasub-open-onnx")
+                else "int4"
+            )
+            self.model = LomasubWhisperASR(device=dev, precision=prec)
             self.device = dev
             return
 
@@ -235,6 +275,13 @@ class ASR:
             )
 
         if getattr(self, "is_nemotron", False):
+            return self.model.transcribe(
+                data,
+                sampling_rate=sampling_rate,
+                return_timestamps=use_timestamps,
+            )
+
+        if getattr(self, "is_lomasub", False):
             return self.model.transcribe(
                 data,
                 sampling_rate=sampling_rate,
@@ -410,6 +457,7 @@ def asr(
     **Options for model**
         * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model
         * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models
+        * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -455,6 +503,7 @@ def stream_asr(
     **Options for model**
         * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (recommended for streaming)
         * *typhoon_nemotron_asr* / *typhoon-nemotron-asr* - Typhoon Nemotron 3.5 Streaming ASR ONNX model
+        * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -598,6 +647,10 @@ __all__ = [
     "TyphoonNemotronStreamASR",
     "RealtimeStreamTyphoonNemotron",
     "extract_typhoon_nemotron_features",
+    "LomasubWhisperASR",
+    "LomasubASR",
+    "WhisperBPETokenizer",
+    "extract_whisper_features",
     "stream_from_mic",
     "stream_from_file",
     "list_audio_devices",
@@ -609,6 +662,7 @@ __all__ = [
     "get_nemotron_diarization_model_files",
     "get_nemotron_asr_model_files",
     "get_typhoon_nemotron_asr_model_files",
+    "get_lomasub_asr_model_files",
     "download_file",
 ]
 

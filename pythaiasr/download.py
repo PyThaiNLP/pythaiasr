@@ -76,6 +76,35 @@ DEFAULT_NEMOTRON_ASR_URLS_FP32 = DEFAULT_TYPHOON_NEMOTRON_ASR_URLS_FP32
 DEFAULT_NEMOTRON_ASR_URLS = DEFAULT_TYPHOON_NEMOTRON_ASR_URLS
 DEFAULT_NEMOTRON_ASR_FILENAMES = DEFAULT_TYPHOON_NEMOTRON_ASR_FILENAMES
 
+DEFAULT_LOMASUB_ASR_URLS_INT4 = {
+    "encoder": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4/resolve/main/encoder_model.onnx",
+    "decoder": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4/resolve/main/decoder_model.onnx",
+    "decoder_with_past": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4/resolve/main/decoder_with_past_model.onnx",
+    "tokenizer": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4/resolve/main/tokenizer.json",
+    "config": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4/resolve/main/config.json",
+    "generation_config": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4/resolve/main/generation_config.json",
+}
+
+DEFAULT_LOMASUB_ASR_URLS_FP32 = {
+    "encoder": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx/resolve/main/encoder_model.onnx",
+    "decoder": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx/resolve/main/decoder_model.onnx",
+    "decoder_with_past": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx/resolve/main/decoder_with_past_model.onnx",
+    "tokenizer": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx/resolve/main/tokenizer.json",
+    "config": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx/resolve/main/config.json",
+    "generation_config": "https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx/resolve/main/generation_config.json",
+}
+
+DEFAULT_LOMASUB_ASR_URLS = DEFAULT_LOMASUB_ASR_URLS_INT4
+
+DEFAULT_LOMASUB_ASR_FILENAMES = {
+    "encoder": "encoder_model.onnx",
+    "decoder": "decoder_model.onnx",
+    "decoder_with_past": "decoder_with_past_model.onnx",
+    "tokenizer": "tokenizer.json",
+    "config": "config.json",
+    "generation_config": "generation_config.json",
+}
+
 
 
 def get_pythaiasr_path() -> str:
@@ -485,5 +514,109 @@ def get_nemotron_asr_model_files(
 
 
 get_typhoon_nemotron_asr_model_files = get_nemotron_asr_model_files
+
+
+def get_lomasub_asr_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "int4",
+    urls: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str, str, str, str, str]:
+    """
+    Ensure Lomasub Open Whisper ONNX model files are present.
+    Downloads them to `~/pythaiasr-data/pythaiasr-lomasub-open-onnx-{precision}/` if missing.
+
+    :param model_dir: Custom directory to store or load model files.
+    :param precision: Model precision ("int4" default, or "fp32").
+    :param urls: Custom dictionary with URLs for model files.
+    :return: Tuple of (encoder_path, decoder_path, decoder_with_past_path, tokenizer_path, config_path, generation_config_path)
+    """
+    precision = (precision or "int4").lower()
+    if precision not in ("int4", "fp32"):
+        raise ValueError(f"Unsupported precision for Lomasub ASR: {precision}. Choose 'int4' or 'fp32'.")
+
+    if urls is None:
+        urls = DEFAULT_LOMASUB_ASR_URLS_INT4 if precision == "int4" else DEFAULT_LOMASUB_ASR_URLS_FP32
+
+    if model_dir is None:
+        root_data = get_pythaiasr_path()
+        subdir = "pythaiasr-lomasub-open-onnx-int4" if precision == "int4" else "pythaiasr-lomasub-open-onnx"
+        model_dir = os.path.join(root_data, subdir)
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    enc_path = os.path.join(model_dir, DEFAULT_LOMASUB_ASR_FILENAMES["encoder"])
+    dec_path = os.path.join(model_dir, DEFAULT_LOMASUB_ASR_FILENAMES["decoder"])
+    dec_past_path = os.path.join(model_dir, DEFAULT_LOMASUB_ASR_FILENAMES["decoder_with_past"])
+    tok_path = os.path.join(model_dir, DEFAULT_LOMASUB_ASR_FILENAMES["tokenizer"])
+    cfg_path = os.path.join(model_dir, DEFAULT_LOMASUB_ASR_FILENAMES["config"])
+    gen_cfg_path = os.path.join(model_dir, DEFAULT_LOMASUB_ASR_FILENAMES["generation_config"])
+
+    all_needed = [enc_path, dec_path, dec_past_path, tok_path]
+
+    if not all(os.path.exists(p) for p in all_needed):
+        if precision == "int4":
+            cand_names = ["lomasub-open-onnx-int4", "pythaiasr-lomasub-open-onnx-int4"]
+        else:
+            cand_names = ["lomasub-open-onnx", "pythaiasr-lomasub-open-onnx"]
+
+        local_candidates = []
+        for name in cand_names:
+            local_candidates.append(os.path.abspath(name))
+            local_candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name)))
+
+        for candidate in local_candidates:
+            if os.path.isdir(candidate):
+                cand_files = {
+                    key: os.path.join(candidate, DEFAULT_LOMASUB_ASR_FILENAMES[key])
+                    for key in DEFAULT_LOMASUB_ASR_FILENAMES
+                }
+                needed_cand = [
+                    cand_files["encoder"],
+                    cand_files["decoder"],
+                    cand_files["decoder_with_past"],
+                    cand_files["tokenizer"],
+                ]
+                if all(os.path.exists(p) for p in needed_cand):
+                    try:
+                        os.makedirs(model_dir, exist_ok=True)
+                        for key, dest in [
+                            ("encoder", enc_path),
+                            ("decoder", dec_path),
+                            ("decoder_with_past", dec_past_path),
+                            ("tokenizer", tok_path),
+                            ("config", cfg_path),
+                            ("generation_config", gen_cfg_path),
+                        ]:
+                            src = cand_files.get(key)
+                            if src and os.path.exists(src) and not os.path.exists(dest):
+                                shutil.copy2(src, dest)
+                    except OSError:
+                        return (
+                            cand_files["encoder"],
+                            cand_files["decoder"],
+                            cand_files["decoder_with_past"],
+                            cand_files["tokenizer"],
+                            cand_files["config"],
+                            cand_files["generation_config"],
+                        )
+                    break
+
+    for key, path in [
+        ("encoder", enc_path),
+        ("decoder", dec_path),
+        ("decoder_with_past", dec_past_path),
+        ("tokenizer", tok_path),
+        ("config", cfg_path),
+        ("generation_config", gen_cfg_path),
+    ]:
+        if not os.path.exists(path) and key in urls:
+            download_file(urls[key], path)
+
+    return enc_path, dec_path, dec_past_path, tok_path, cfg_path, gen_cfg_path
 
 
