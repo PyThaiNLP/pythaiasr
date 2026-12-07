@@ -53,7 +53,7 @@ extras = {
 
 setup(
 	name='pythaiasr',
-	version='2.4.0',
+	version='2.5.0',
 	packages=['pythaiasr'],
 	url='https://github.com/pythainlp/pythaiasr',
 	license='Apache Software License 2.0',
