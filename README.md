@@ -64,6 +64,11 @@ print(asr(file, model="typhoon_asr_edge"))
 # print(asr(file, model="typhoon_asr_edge_fp32"))
 # print(asr(file, model="pythainlp/pythaiasr-typhoon-asr-edge-onnx"))
 
+# Use Typhoon ASR Edge Streaming (INT8, INT4, or FP32 ONNX)
+print(asr(file, model="typhoon_asr_edge_streaming"))
+# print(asr(file, model="typhoon_asr_edge_streaming_int4"))
+# print(asr(file, model="pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx"))
+
 # Use Typhoon Nemotron 3.5 Streaming ASR (INT4 ONNX)
 print(asr(file, model="typhoon_nemotron_asr"))
 

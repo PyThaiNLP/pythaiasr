@@ -21,7 +21,10 @@ try:
 except ImportError:
     np = None
 
-from pythaiasr.download import get_typhoon_edge_asr_model_files
+from pythaiasr.download import (
+    get_typhoon_edge_asr_model_files,
+    get_typhoon_edge_streaming_asr_model_files,
+)
 from pythaiasr.typhoon import extract_features, load_audio
 
 
@@ -140,13 +143,15 @@ class TyphoonASREdge:
         decoder: str = "tdt",
         device: str = "auto",
         num_threads: Optional[int] = None,
+        streaming: bool = False,
     ) -> None:
         """
         :param model_dir: Custom directory containing ONNX files (downloads automatically if None).
-        :param precision: "int8" (default, ~44 MB) or "fp32" (~137 MB).
+        :param precision: "int8" (default), "int4" (streaming model), or "fp32".
         :param decoder: "tdt" (default, Token-and-Duration Transducer) or "ctc" (auxiliary CTC head).
         :param device: "auto", "cpu", or "cuda".
         :param num_threads: Optional number of CPU threads for ONNX Runtime.
+        :param streaming: If True, load `pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx`.
         """
         if np is None:
             raise ImportError("numpy is required for TyphoonASREdge.")
@@ -160,10 +165,16 @@ class TyphoonASREdge:
 
         self.precision = (precision or "int8").lower()
         self.decoder_type = (decoder or "tdt").lower()
+        self.streaming = bool(streaming)
         if self.decoder_type not in ("tdt", "ctc"):
             raise ValueError(f"Unsupported decoder: {decoder}. Choose 'tdt' or 'ctc'.")
 
-        enc_path, dec_path, ctc_path, tok_path, cfg_path = get_typhoon_edge_asr_model_files(
+        getter = (
+            get_typhoon_edge_streaming_asr_model_files
+            if self.streaming
+            else get_typhoon_edge_asr_model_files
+        )
+        enc_path, dec_path, ctc_path, tok_path, cfg_path = getter(
             model_dir=model_dir,
             precision=self.precision,
             include_ctc=(self.decoder_type == "ctc"),
@@ -399,5 +410,29 @@ class TyphoonASREdge:
         )
 
 
-# Friendly alias
+# Friendly aliases
 TyphoonEdgeASR = TyphoonASREdge
+
+
+class TyphoonASREdgeStreaming(TyphoonASREdge):
+    """Typhoon ASR Edge Streaming (FastConformer TDT + CTC) ONNX inference engine."""
+
+    def __init__(
+        self,
+        model_dir: Optional[str] = None,
+        precision: str = "int8",
+        decoder: str = "tdt",
+        device: str = "auto",
+        num_threads: Optional[int] = None,
+    ) -> None:
+        super().__init__(
+            model_dir=model_dir,
+            precision=precision,
+            decoder=decoder,
+            device=device,
+            num_threads=num_threads,
+            streaming=True,
+        )
+
+
+TyphoonEdgeStreamingASR = TyphoonASREdgeStreaming

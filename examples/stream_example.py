@@ -36,7 +36,7 @@ def main():
     try:
         # Stream audio with Typhoon ASR (chunk duration: 0.48s)
         for transcription in stream_asr(
-            model="typhoon_asr",
+            model="typhoon_asr_edge_streaming",
             chunk_duration=0.48,
             device="auto"  # "auto", "cpu", or "cuda"
         ):
