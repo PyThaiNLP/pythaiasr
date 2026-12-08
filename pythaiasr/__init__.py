@@ -32,6 +32,8 @@ from pythaiasr.download import (
     get_lomasub_asr_model_files,
     get_typhoon_edge_asr_model_files,
     get_typhoon_edge_streaming_asr_model_files,
+    get_visai_openspeech_offline_model_files,
+    get_visai_openspeech_streaming_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -67,6 +69,13 @@ from pythaiasr.typhoon_edge import (
     TyphoonEdgeASR,
     TyphoonASREdgeStreaming,
     TyphoonEdgeStreamingASR,
+)
+from pythaiasr.visai_openspeech import (
+    VisaiOpenSpeechOffline,
+    VisaiOpenSpeechASR,
+    VisaiOpenSpeechStreaming,
+    VisaiOpenSpeechStreamingASR,
+    VisaiStreamingSession,
 )
 from pythaiasr.diarization import (
     Diarization,
@@ -161,6 +170,36 @@ class ASR:
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx",
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int8",
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int4",
+            "visai_openspeech",
+            "visai-openspeech",
+            "visai_openspeech_offline",
+            "visai-openspeech-offline",
+            "visai_openspeech_offline_fp32",
+            "visai-openspeech-offline-fp32",
+            "visai_openspeech_offline_int8",
+            "visai-openspeech-offline-int8",
+            "visai_openspeech_offline_int4",
+            "visai-openspeech-offline-int4",
+            "visai_openspeech_offline_ctc",
+            "visai_openspeech_offline_ctc_fp32",
+            "visai_openspeech_offline_ctc_int8",
+            "visai_openspeech_offline_ctc_int4",
+            "VISAI-AI/visai-openspeech-offline-flash-preview",
+            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int8",
+            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int4",
+            "visai_openspeech_streaming",
+            "visai-openspeech-streaming",
+            "visai_openspeech_streaming_fp32",
+            "visai-openspeech-streaming-fp32",
+            "visai_openspeech_streaming_int8",
+            "visai-openspeech-streaming-int8",
+            "visai_openspeech_streaming_int4",
+            "visai-openspeech-streaming-int4",
+            "VISAI-AI/visai-openspeech-streaming-flash-preview",
+            "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx",
+            "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8",
+            "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4",
         ]
         self.whisper_models = [
             "biodatlab/whisper-small-th-combined",
@@ -223,11 +262,47 @@ class ASR:
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int8",
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int4",
         ]
+        self.visai_offline_models = [
+            "visai_openspeech",
+            "visai-openspeech",
+            "visai_openspeech_offline",
+            "visai-openspeech-offline",
+            "visai_openspeech_offline_fp32",
+            "visai-openspeech-offline-fp32",
+            "visai_openspeech_offline_int8",
+            "visai-openspeech-offline-int8",
+            "visai_openspeech_offline_int4",
+            "visai-openspeech-offline-int4",
+            "visai_openspeech_offline_ctc",
+            "visai_openspeech_offline_ctc_fp32",
+            "visai_openspeech_offline_ctc_int8",
+            "visai_openspeech_offline_ctc_int4",
+            "VISAI-AI/visai-openspeech-offline-flash-preview",
+            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int8",
+            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int4",
+        ]
+        self.visai_streaming_models = [
+            "visai_openspeech_streaming",
+            "visai-openspeech-streaming",
+            "visai_openspeech_streaming_fp32",
+            "visai-openspeech-streaming-fp32",
+            "visai_openspeech_streaming_int8",
+            "visai-openspeech-streaming-int8",
+            "visai_openspeech_streaming_int4",
+            "visai-openspeech-streaming-int4",
+            "VISAI-AI/visai-openspeech-streaming-flash-preview",
+            "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx",
+            "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8",
+            "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4",
+        ]
         assert self.model_name in self.support_model, f"Model {self.model_name} is not in supported models: {self.support_model}"
         self.lm = lm
 
         self.is_typhoon = self.model_name in self.typhoon_models
         self.is_typhoon_edge = self.model_name in self.typhoon_edge_models
+        self.is_visai_offline = self.model_name in self.visai_offline_models
+        self.is_visai_streaming = self.model_name in self.visai_streaming_models
         self.is_nemotron = self.model_name in self.nemotron_models
         self.is_lomasub = self.model_name in self.lomasub_models
         self.is_whisper = self.model_name in self.whisper_models
@@ -269,6 +344,31 @@ class ASR:
                 else "int4"
             )
             self.model = LomasubWhisperASR(device=dev, precision=prec)
+            self.device = dev
+            return
+
+        if self.is_visai_offline:
+            dev = device if device is not None else "auto"
+            if "int4" in self.model_name:
+                prec = "int4"
+            elif "int8" in self.model_name:
+                prec = "int8"
+            else:
+                prec = "fp32"
+            mode = "ctc" if "_ctc" in self.model_name else "decoder"
+            self.model = VisaiOpenSpeechOffline(device=dev, precision=prec, mode=mode)
+            self.device = dev
+            return
+
+        if self.is_visai_streaming:
+            dev = device if device is not None else "auto"
+            if "int4" in self.model_name:
+                prec = "int4"
+            elif "int8" in self.model_name:
+                prec = "int8"
+            else:
+                prec = "fp32"
+            self.model = VisaiOpenSpeechStreaming(device=dev, precision=prec)
             self.device = dev
             return
 
@@ -356,6 +456,13 @@ class ASR:
             )
 
         if getattr(self, "is_lomasub", False):
+            return self.model.transcribe(
+                data,
+                sampling_rate=sampling_rate,
+                return_timestamps=use_timestamps,
+            )
+
+        if getattr(self, "is_visai_offline", False) or getattr(self, "is_visai_streaming", False):
             return self.model.transcribe(
                 data,
                 sampling_rate=sampling_rate,
@@ -610,11 +717,18 @@ def stream_asr(
         _model_name = model
     
     if chunk_duration is None:
-        chunk_duration = 0.56 if getattr(_model, "is_nemotron", False) else (0.48 if _model.is_typhoon else 5.0)
+        if getattr(_model, "is_visai_streaming", False):
+            chunk_duration = 0.40
+        elif getattr(_model, "is_nemotron", False):
+            chunk_duration = 0.56
+        elif _model.is_typhoon:
+            chunk_duration = 0.48
+        else:
+            chunk_duration = 5.0
 
     use_timestamps = return_timestamps or bool(timestamps)
 
-    # If Typhoon or Nemotron model, use stateful realtime stream session
+    # If Typhoon, Nemotron, or VISAI Streaming model, use stateful realtime stream session
     streamer = None
     if _model.is_typhoon:
         streamer = RealtimeStreamASR(
@@ -628,6 +742,8 @@ def stream_asr(
             sample_rate=sampling_rate,
             step_sec=chunk_duration,
         )
+    elif getattr(_model, "is_visai_streaming", False):
+        streamer = _model.model.create_stream()
 
 
     # Initialize PyAudio
@@ -713,6 +829,11 @@ __all__ = [
     "TyphoonEdgeASR",
     "TyphoonASREdgeStreaming",
     "TyphoonEdgeStreamingASR",
+    "VisaiOpenSpeechOffline",
+    "VisaiOpenSpeechASR",
+    "VisaiOpenSpeechStreaming",
+    "VisaiOpenSpeechStreamingASR",
+    "VisaiStreamingSession",
     "RealtimeStreamASR",
     "StreamingTranscriber",
     "NemotronStreamingASR",
@@ -743,6 +864,8 @@ __all__ = [
     "get_lomasub_asr_model_files",
     "get_typhoon_edge_asr_model_files",
     "get_typhoon_edge_streaming_asr_model_files",
+    "get_visai_openspeech_offline_model_files",
+    "get_visai_openspeech_streaming_model_files",
     "download_file",
 ]
 
