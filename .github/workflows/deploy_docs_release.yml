@@ -1,0 +1,63 @@
+name: Deploy Docs release
+on:
+  release:
+    types: [published]
+
+jobs:
+  release:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Install dependencies
+      run: |
+        sudo apt-get update && sudo apt-get install -y pandoc
+        python -m pip install --upgrade pip
+        pip install sphinx sphinx-rtd-theme
+        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+        pip install -e .
+    - name: Build sphinx documentation
+      env:
+        CURRENT_BRANCH: ${{ github.event.release.tag_name }}
+        RELEASE: ${{ github.event.release.tag_name }}
+      run: |
+        cd docs && make html
+        cd ..
+    - name: Deploy
+      uses: peaceiris/actions-gh-pages@v3
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        publish_dir: ./docs/_build/html
+        destination_dir: ${{ github.event.release.tag_name }}
+        keep_files: true
+        user_name: 'github-actions[bot]'
+        user_email: 'github-actions[bot]@users.noreply.github.com'
+    - name: Generate root redirect index.html
+      run: |
+        mkdir -p docs/_redirect
+        cat <<EOF > docs/_redirect/index.html
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <title>PyThaiASR Documentation</title>
+          <meta http-equiv="refresh" content="0; url=./${{ github.event.release.tag_name }}/">
+          <script>window.location.replace("./${{ github.event.release.tag_name }}/");</script>
+        </head>
+        <body>
+          <p>Redirecting to <a href="./${{ github.event.release.tag_name }}/">${{ github.event.release.tag_name }}</a>...</p>
+        </body>
+        </html>
+        EOF
+    - name: Deploy root redirect
+      uses: peaceiris/actions-gh-pages@v3
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        publish_dir: ./docs/_redirect
+        keep_files: true
+        user_name: 'github-actions[bot]'
+        user_email: 'github-actions[bot]@users.noreply.github.com'
