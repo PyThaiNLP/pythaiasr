@@ -68,8 +68,9 @@ OpenSpeech offline model's CTC head. It is a port of the forced alignment in
 and needs the ``sentencepiece`` and ``protobuf`` packages (``pip install pythaiasr[align]``). It loads only the
 tokenizer, the offline model's full encoder and its CTC log-probability head ``ctc_lp.fp32.onnx`` (65 MB, downloaded
 on first use from a pinned revision of ``VISAI-AI/visai-openspeech-offline-flash-preview`` and checked by SHA-256;
-the model files are CC BY-SA 4.0, separate from the Apache-2.0 code). Input checks run before any model file is
-loaded or downloaded. Long audio is cut into windows the way the inference server cuts them. Alignment always uses
+the model files are CC BY-SA 4.0, separate from the Apache-2.0 code). Input checks run before any ONNX graph is
+loaded or downloaded (``spec.json`` and the tokenizer may be fetched first for the token checks); the CTC head file
+is hashed before it is loaded. Long audio is cut into windows the way the inference server cuts them. Alignment always uses
 the offline model.
 
 .. code-block:: python

@@ -48,6 +48,15 @@ _WINDOW_MAX_SECONDS = 30.0
 _WINDOW_MIN_SECONDS = 20.0
 
 
+def _verify_ctc_file(path: str) -> None:
+    """Refuse a CTC head file that is not the pinned one (checked by SHA-256 before any session is created)."""
+    if not os.path.isfile(path) or _sha256_file(path) != VISAI_CTC_LP_SHA256:
+        raise RuntimeError(
+            f"{path}: not the pinned CTC head (SHA-256 {VISAI_CTC_LP_SHA256}); delete it and align again to download "
+            "a verified copy"
+        )
+
+
 def _require_align_deps() -> None:
     """Forced alignment tokenizes with the model's SentencePiece (and its protobuf output for unusual text)."""
     for mod, pkg in (("sentencepiece", "sentencepiece"), ("google.protobuf", "protobuf")):
@@ -500,6 +509,7 @@ class VisaiOpenSpeechOffline:
                                                            keys=keys)
             ctc_lp = None
             if "ctc_lp" in keys:
+                _verify_ctc_file(paths["ctc_lp"])  # hashed before any session is created from it
                 ctc_lp = _make_ort_session(paths["ctc_lp"], device=self.device, num_threads=self.num_threads)
                 self._check_ctc_head(ctc_lp, paths["ctc_lp"])
             if "encoder" in keys:
@@ -508,7 +518,7 @@ class VisaiOpenSpeechOffline:
                 self.ctc_lp_sess = ctc_lp
 
     def _check_ctc_head(self, sess, path: str) -> None:
-        """The CTC head must have one output row per `vocab.ctc_ids` entry of spec.json; for the pinned head, the
+        """The (verified, pinned) CTC head must have one output row per `vocab.ctc_ids` entry of spec.json, and the
         ids must be the pinned vocabulary rows. A mismatch means spec.json and ctc_lp.fp32.onnx come from different
         model versions, and every alignment would use the wrong rows."""
         ids = [int(v) for v in (self.spec.vocab.get("ctc_ids") or [])]
@@ -518,13 +528,12 @@ class VisaiOpenSpeechOffline:
                 f"{path} has {rows} CTC rows but spec.json lists {len(ids)} vocab.ctc_ids: the spec and the CTC head "
                 "come from different model versions"
             )
-        if os.path.exists(path) and _sha256_file(path) == VISAI_CTC_LP_SHA256:
-            digest = hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest()
-            if digest != VISAI_CTC_IDS_SHA256:
-                raise RuntimeError(
-                    "spec.json vocab.ctc_ids do not match the vocabulary rows of the pinned CTC head "
-                    "(ctc_lp.fp32.onnx): use the spec.json of the same model version"
-                )
+        digest = hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest()
+        if digest != VISAI_CTC_IDS_SHA256:
+            raise RuntimeError(
+                "spec.json vocab.ctc_ids do not match the vocabulary rows of the pinned CTC head "
+                "(ctc_lp.fp32.onnx): use the spec.json of the same model version"
+            )
 
     def _piece_text(self, v: int) -> str:
         """One token as text: a text piece with its word-start marker as a space; a byte piece or special token by
@@ -535,8 +544,9 @@ class VisaiOpenSpeechOffline:
 
     # Ported from the VISAI OpenSpeech inference server's runtime.Engine.align
     # (https://github.com/visai-ai/visai-openspeech-inference-server, Apache License, Version 2.0). Differences: the
-    # cheap checks (dependencies, empty text or audio, tokens, frames, memory) all run before any graph is loaded or
-    # downloaded, and errors are AlignError instead of the server's InputError.
+    # cheap checks (dependencies, empty text or audio, tokens, frames, memory) all run before any ONNX graph is loaded
+    # or downloaded (spec.json and the tokenizer are already loaded), the CTC head file is verified by SHA-256 before
+    # it is loaded, and errors are AlignError instead of the server's InputError.
     def align(
         self,
         data: Union[str, np.ndarray],

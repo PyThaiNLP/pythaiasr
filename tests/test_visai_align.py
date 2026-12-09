@@ -8,6 +8,8 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+import hashlib
+
 import numpy as np
 
 import pythaiasr
@@ -371,6 +373,8 @@ class TestAlignNoDownloadOnError(_MockedEngineCase):
         with patch("pythaiasr.download.download_file") as dl, patch("pythaiasr.VisaiOpenSpeechOffline") as ctor:
             with self.assertRaises(AlignError):
                 align(np.zeros(16000, np.float32), "  ")
+            with self.assertRaisesRegex(AlignError, "only punctuation"):
+                align(np.zeros(16000, np.float32), "?! ...")
             with self.assertRaises(AlignError):
                 align(np.zeros(0, np.float32), "สวัสดี")
             with self.assertRaises(ValueError):
@@ -395,11 +399,16 @@ class TestAlignDependencies(unittest.TestCase):
                 ctor.assert_not_called()
 
 
+_MOCK_IDS_SHA256 = hashlib.sha256(b"0,900,901,902").hexdigest()  # digest of the mocked spec's ctc_ids
+
+
 class TestInitAlign(_MockedEngineCase):
     files = ("spec.json", "tokenizer.model", "encoder5_ctc.int4.onnx", "encoder5.int4.onnx", "cross_kv3.int4.onnx",
              "dec_prefill_argmax.int4.onnx", "dec_lean_argmax.int4.onnx")
 
-    def _init(self, eng, rows=4):
+    def _init(self, eng, rows=4, ids_sha256=_MOCK_IDS_SHA256):
+        """_init_align with the file lookup and sessions mocked; the CTC file check is patched to pass and the pinned
+        vocabulary digest set to the mocked spec's (unless given)."""
         made = []
 
         def fake_files(model_dir=None, precision="fp32", urls=None, keys=()):
@@ -410,7 +419,9 @@ class TestInitAlign(_MockedEngineCase):
             return _session(rows)
 
         with patch("pythaiasr.visai_openspeech.get_visai_openspeech_align_model_files", side_effect=fake_files) as gf, \
-                patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=fake_session):
+                patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=fake_session), \
+                patch("pythaiasr.visai_openspeech._verify_ctc_file"), \
+                patch("pythaiasr.visai_openspeech.VISAI_CTC_IDS_SHA256", ids_sha256):
             eng._init_align()
         return gf, made
 
@@ -453,11 +464,23 @@ class TestInitAlign(_MockedEngineCase):
 
     def test_pinned_head_needs_the_pinned_vocabulary(self):
         eng = self._build()
-        with patch("pythaiasr.visai_openspeech._sha256_file",
-                   return_value=pythaiasr.download.VISAI_CTC_LP_SHA256), patch("os.path.exists", return_value=True):
-            with self.assertRaisesRegex(RuntimeError, "pinned CTC head"):
-                self._init(eng)
-        self.assertNotEqual(VISAI_CTC_IDS_SHA256, "")
+        with self.assertRaisesRegex(RuntimeError, "pinned CTC head"):
+            self._init(eng, ids_sha256=VISAI_CTC_IDS_SHA256)  # the real pinned digest: the mocked ids differ
+        self.assertIsNone(eng.ctc_lp_sess)
+
+    def test_wrong_ctc_file_is_refused_before_any_session(self):
+        eng = self._build()
+        bad = os.path.join(self._tmp.name, "ctc_lp.fp32.onnx")
+        with open(bad, "wb") as f:
+            f.write(b"not the pinned head")
+        with patch("pythaiasr.visai_openspeech.get_visai_openspeech_align_model_files",
+                   return_value={"encoder": os.path.join(self._tmp.name, "encoder.onnx"), "ctc_lp": bad}), \
+                patch("pythaiasr.visai_openspeech._make_ort_session") as mk:
+            with self.assertRaisesRegex(RuntimeError, "not the pinned CTC head"):
+                eng._init_align()
+            mk.assert_not_called()
+        self.assertIsNone(eng.ctc_lp_sess)
+        self.assertIsNone(eng.enc_sess)
 
     def test_concurrent_first_calls_load_once(self):
         eng = self._build()
@@ -473,13 +496,90 @@ class TestInitAlign(_MockedEngineCase):
             return {k: os.path.join(model_dir, f"{k}.onnx") for k in keys}
 
         with patch("pythaiasr.visai_openspeech.get_visai_openspeech_align_model_files", side_effect=fake_files), \
-                patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=slow_session):
+                patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=slow_session), \
+                patch("pythaiasr.visai_openspeech._verify_ctc_file"), \
+                patch("pythaiasr.visai_openspeech.VISAI_CTC_IDS_SHA256", _MOCK_IDS_SHA256):
             threads = [threading.Thread(target=eng._init_align) for _ in range(8)]
             for t in threads:
                 t.start()
             for t in threads:
                 t.join()
         self.assertEqual(sorted(made), ["ctc_lp.onnx", "encoder.onnx"])
+
+
+class TestCtcHeadProvenance(unittest.TestCase):
+    """get_visai_openspeech_align_model_files hashes the CTC head every time, existing destination included."""
+
+    GOOD, BAD = b"pinned ctc head bytes", b"some other onnx file"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dest = os.path.join(self._tmp.name, "ctc_lp.fp32.onnx")
+        self._pin = patch("pythaiasr.download.VISAI_CTC_LP_SHA256", hashlib.sha256(self.GOOD).hexdigest())
+        self._pin.start()
+
+    def tearDown(self):
+        self._pin.stop()
+        self._tmp.cleanup()
+
+    def _get(self, payload):
+        def fake_download(url, dest):
+            with open(dest, "wb") as f:
+                f.write(payload)
+            return dest
+
+        with patch("pythaiasr.download.download_file", side_effect=fake_download) as dl:
+            try:
+                return pythaiasr.download.get_visai_openspeech_align_model_files(
+                    model_dir=self._tmp.name, keys=("ctc_lp",)), dl
+            finally:
+                self.dl = dl
+
+    def _read(self):
+        with open(self.dest, "rb") as f:
+            return f.read()
+
+    def _leftovers(self):
+        return [n for n in os.listdir(self._tmp.name) if n != "ctc_lp.fp32.onnx"]
+
+    def test_existing_wrong_file_is_replaced_from_a_verified_download(self):
+        with open(self.dest, "wb") as f:
+            f.write(self.BAD)
+        paths, dl = self._get(self.GOOD)
+        self.assertEqual(paths["ctc_lp"], self.dest)
+        self.assertEqual(self._read(), self.GOOD)
+        self.assertEqual(dl.call_count, 1)
+        self.assertEqual(self._leftovers(), [])
+
+    def test_existing_wrong_file_and_wrong_download_raise_and_install_nothing(self):
+        with open(self.dest, "wb") as f:
+            f.write(self.BAD)
+        with self.assertRaisesRegex(RuntimeError, "does not match the pinned CTC head"):
+            self._get(self.BAD + b"!")
+        self.assertEqual(self._read(), self.BAD)  # untouched; _init_align refuses it before loading
+        self.assertEqual(self._leftovers(), [])
+
+    def test_local_candidates_verified_before_install(self):
+        with tempfile.TemporaryDirectory() as c1, tempfile.TemporaryDirectory() as c2:
+            bad, good = os.path.join(c1, "ctc_lp.fp32.onnx"), os.path.join(c2, "ctc_lp.fp32.onnx")
+            for path, data in ((bad, self.BAD), (good, self.GOOD)):
+                with open(path, "wb") as f:
+                    f.write(data)
+            with open(self.dest, "wb") as f:
+                f.write(self.BAD)
+            with patch("pythaiasr.download.download_file") as dl:
+                out = pythaiasr.download._ensure_ctc_lp(self.dest, "http://example.invalid/x", [bad, good])
+            dl.assert_not_called()
+        self.assertEqual(out, self.dest)
+        self.assertEqual(self._read(), self.GOOD)
+        self.assertEqual(self._leftovers(), [])
+
+    def test_existing_verified_file_is_kept_without_download(self):
+        with open(self.dest, "wb") as f:
+            f.write(self.GOOD)
+        paths, dl = self._get(self.BAD)
+        self.assertEqual(self._read(), self.GOOD)
+        dl.assert_not_called()
 
 
 class TestAlignCacheConcurrency(unittest.TestCase):

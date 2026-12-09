@@ -726,13 +726,17 @@ def align(
         raise ValueError(
             f"align supports the VISAI OpenSpeech offline models {list(VISAI_OFFLINE_MODELS)}, not {model!r}"
         )
-    # Cheap checks before any model file is loaded or downloaded
+    # Checks that need no model file run before the engine (spec.json, tokenizer) is built
     from pythaiasr.visai_openspeech import _align_levels, _prepare_audio, _require_align_deps
+
+    from pythaiasr.visai_align import spoken_view
 
     levels = _align_levels(levels)
     _require_align_deps()
     if not isinstance(text, str) or not text.strip():
         raise AlignError("the transcript is empty")
+    if not punct and not spoken_view(text)[0].strip():
+        raise AlignError("nothing to align: the transcript has only punctuation and symbols")
     audio = _prepare_audio(data, sampling_rate=sampling_rate, target_sr=16_000)
     if len(audio) == 0:
         raise AlignError("the audio is empty")

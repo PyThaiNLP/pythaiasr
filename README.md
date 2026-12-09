@@ -222,8 +222,11 @@ for w in res["words"]:
   and `align` is safe to call from several threads. The precision in the model name (`visai-openspeech-offline`,
   `-int8`, `-int4`) selects the encoder; the CTC head is always FP32. The streaming model has no full-context
   encoder, so alignment always uses the offline model.
-- All input checks (empty text or audio, more tokens than the audio has frames, too long) run before any model file
-  is loaded or downloaded.
+- Input checks run before any ONNX graph is loaded or downloaded: missing packages, empty or punctuation-only text
+  and empty audio are rejected before anything is fetched; the token, frame and memory checks need the tokenizer,
+  so `spec.json` and `tokenizer.model` may be fetched first.
+- The CTC head file is hashed every time it is loaded and must match the pinned SHA-256; a mismatching file is
+  replaced from a verified copy (or alignment stops with an error), never loaded.
 - On first use it downloads the CTC head `ctc_lp.fp32.onnx` (65 MB) next to the offline model files, from a pinned
   revision of `VISAI-AI/visai-openspeech-offline-flash-preview`, and checks its SHA-256 (local copies in the usual
   candidate folders are used first). The PyThaiNLP mirror could host the same file instead: pass its URL to

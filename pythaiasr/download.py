@@ -1379,38 +1379,75 @@ def get_visai_openspeech_align_model_files(
     except OSError:
         pass
 
-    paths = {key: os.path.join(model_dir, filenames[key]) for key in keys}
-    missing = [k for k in keys if not os.path.exists(paths[k])]
-    if missing:  # local candidates first, as for the offline model files
-        cand_names = [
-            "visai-openspeech-offline-flash-preview-onnx",
-            "visai-openspeech-offline-flash-preview",
-            "pythaiasr-visai-openspeech-offline-flash-preview-onnx",
-        ]
-        for name in cand_names:
-            for candidate in (os.path.abspath(name), os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name))):
-                if not os.path.isdir(candidate) or os.path.abspath(candidate) == model_dir:
-                    continue
-                for k in list(missing):
-                    src = os.path.join(candidate, filenames[k])
-                    if os.path.exists(src):
-                        if k == "ctc_lp" and _sha256_file(src) != VISAI_CTC_LP_SHA256:
-                            continue  # not the pinned CTC head
-                        try:
-                            shutil.copy2(src, paths[k])
-                        except OSError:
-                            paths[k] = src
-                        missing.remove(k)
+    cand_names = [
+        "visai-openspeech-offline-flash-preview-onnx",
+        "visai-openspeech-offline-flash-preview",
+        "pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+    ]
+    cand_dirs = []
+    for name in cand_names:
+        for candidate in (os.path.abspath(name), os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name))):
+            if os.path.isdir(candidate) and candidate != model_dir and candidate not in cand_dirs:
+                cand_dirs.append(candidate)
 
-    for key in missing:
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in keys}
+    for key in keys:
+        if key == "ctc_lp":
+            paths[key] = _ensure_ctc_lp(
+                paths[key], urls.get(key), [os.path.join(c, filenames[key]) for c in cand_dirs]
+            )
+            continue
+        if os.path.exists(paths[key]):
+            continue
+        for c in cand_dirs:  # local candidates first, as for the offline model files
+            src = os.path.join(c, filenames[key])
+            if os.path.exists(src):
+                try:
+                    shutil.copy2(src, paths[key])
+                except OSError:
+                    paths[key] = src
+                break
         if not os.path.exists(paths[key]) and key in urls:
             download_file(urls[key], paths[key])
-            if key == "ctc_lp":
-                digest = _sha256_file(paths[key])
-                if digest != VISAI_CTC_LP_SHA256:
-                    os.remove(paths[key])
-                    raise RuntimeError(
-                        f"{urls[key]}: SHA-256 {digest} does not match the pinned CTC head {VISAI_CTC_LP_SHA256}; "
-                        "the file was removed"
-                    )
     return paths
+
+
+def _ensure_ctc_lp(dest: str, url: Optional[str], candidates) -> str:
+    """The pinned CTC head at `dest`, verified by SHA-256. An existing file is hashed every time; when it is missing
+    or does not match, it is replaced atomically from a verified local candidate or a verified download (both staged
+    in a unique temp file next to `dest` and checked before the rename). Raises if no verified source exists."""
+    if os.path.exists(dest):
+        if _sha256_file(dest) == VISAI_CTC_LP_SHA256:
+            return dest
+        print(f"{dest}: SHA-256 does not match the pinned CTC head; replacing it")
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+
+    def staged(fill) -> bool:
+        fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(dest)}.", suffix=".part", dir=folder)
+        os.close(fd)
+        try:
+            fill(tmp)
+            if _sha256_file(tmp) != VISAI_CTC_LP_SHA256:
+                return False
+            os.replace(tmp, dest)
+            return True
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    for src in candidates:
+        if os.path.exists(src) and _sha256_file(src) == VISAI_CTC_LP_SHA256:
+            try:
+                if staged(lambda tmp: shutil.copyfile(src, tmp)):
+                    return dest
+            except OSError:
+                return src  # read-only destination: use the verified candidate in place
+    if url:
+        if staged(lambda tmp: download_file(url, tmp)):
+            return dest
+        raise RuntimeError(
+            f"{url}: the downloaded file's SHA-256 does not match the pinned CTC head {VISAI_CTC_LP_SHA256}; "
+            "it was not installed"
+        )
+    raise RuntimeError(f"{dest}: no copy of the pinned CTC head (SHA-256 {VISAI_CTC_LP_SHA256}) is available")
