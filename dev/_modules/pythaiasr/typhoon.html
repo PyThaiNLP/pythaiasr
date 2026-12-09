@@ -1,0 +1,1272 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pythaiasr.typhoon &mdash; PyThaiASR a90b69c documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=f7d67633"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            PyThaiASR
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <!-- Local TOC -->
+              <div class="local-toc"></div>
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">PyThaiASR</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+          <li class="breadcrumb-item"><a href="../pythaiasr.html">pythaiasr</a></li>
+      <li class="breadcrumb-item active">pythaiasr.typhoon</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for pythaiasr.typhoon</h1><div class="highlight"><pre>
+<span></span><span class="c1"># -*- coding: utf-8 -*-</span>
+<span class="sd">"""Typhoon FastConformer RNN-T ONNX Speech Recognition for PyThaiASR.</span>
+
+<span class="sd">Supports:</span>
+<span class="sd">- Offline audio file &amp; array transcription</span>
+<span class="sd">- Real-time sliding context streaming transcription (chunk-by-chunk)</span>
+<span class="sd">- Automatic download of ONNX models to ~/pythaiasr-data/typhoon-asr-realtime/</span>
+<span class="sd">"""</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">queue</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">wave</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+    <span class="n">np</span> <span class="o">=</span> <span class="kc">None</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.download</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_typhoon_model_files</span>
+
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># 1. Mel Spectrogram Preprocessor (NeMo AudioToMelSpectrogramPreprocessor equivalent)</span>
+<span class="c1"># ==============================================================================</span>
+
+<span class="n">_MEL_FILTERBANK_CACHE</span> <span class="o">=</span> <span class="p">{}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">hz_to_mel_slaney</span><span class="p">(</span><span class="n">frequencies</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Convert Hz to Mel scale using Slaney's formula."""</span>
+    <span class="n">f_min</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">f_sp</span> <span class="o">=</span> <span class="mf">200.0</span> <span class="o">/</span> <span class="mf">3.0</span>
+    <span class="n">min_log_hz</span> <span class="o">=</span> <span class="mf">1000.0</span>
+    <span class="n">min_log_mel</span> <span class="o">=</span> <span class="p">(</span><span class="n">min_log_hz</span> <span class="o">-</span> <span class="n">f_min</span><span class="p">)</span> <span class="o">/</span> <span class="n">f_sp</span>  <span class="c1"># 15.0</span>
+    <span class="n">logstep</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mf">6.4</span><span class="p">)</span> <span class="o">/</span> <span class="mf">27.0</span>
+
+    <span class="n">is_scalar</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">frequencies</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">frequencies</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span>
+    <span class="n">freq_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">frequencies</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">))</span>
+    <span class="n">mels</span> <span class="o">=</span> <span class="p">(</span><span class="n">freq_arr</span> <span class="o">-</span> <span class="n">f_min</span><span class="p">)</span> <span class="o">/</span> <span class="n">f_sp</span>
+
+    <span class="n">mask</span> <span class="o">=</span> <span class="n">freq_arr</span> <span class="o">&gt;=</span> <span class="n">min_log_hz</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">mask</span><span class="p">):</span>
+        <span class="n">mels</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">min_log_mel</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">freq_arr</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="o">/</span> <span class="n">min_log_hz</span><span class="p">)</span> <span class="o">/</span> <span class="n">logstep</span>
+
+    <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">mels</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="k">if</span> <span class="n">is_scalar</span> <span class="k">else</span> <span class="n">mels</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">mel_to_hz_slaney</span><span class="p">(</span><span class="n">mels</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Convert Mel scale to Hz using Slaney's formula."""</span>
+    <span class="n">f_min</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">f_sp</span> <span class="o">=</span> <span class="mf">200.0</span> <span class="o">/</span> <span class="mf">3.0</span>
+    <span class="n">min_log_hz</span> <span class="o">=</span> <span class="mf">1000.0</span>
+    <span class="n">min_log_mel</span> <span class="o">=</span> <span class="p">(</span><span class="n">min_log_hz</span> <span class="o">-</span> <span class="n">f_min</span><span class="p">)</span> <span class="o">/</span> <span class="n">f_sp</span>  <span class="c1"># 15.0</span>
+    <span class="n">logstep</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mf">6.4</span><span class="p">)</span> <span class="o">/</span> <span class="mf">27.0</span>
+
+    <span class="n">is_scalar</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">mels</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">mels</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span>
+    <span class="n">mel_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mels</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">))</span>
+    <span class="n">freqs</span> <span class="o">=</span> <span class="n">f_min</span> <span class="o">+</span> <span class="n">f_sp</span> <span class="o">*</span> <span class="n">mel_arr</span>
+
+    <span class="n">mask</span> <span class="o">=</span> <span class="n">mel_arr</span> <span class="o">&gt;=</span> <span class="n">min_log_mel</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">mask</span><span class="p">):</span>
+        <span class="n">freqs</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">min_log_hz</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">logstep</span> <span class="o">*</span> <span class="p">(</span><span class="n">mel_arr</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="o">-</span> <span class="n">min_log_mel</span><span class="p">))</span>
+
+    <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">freqs</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="k">if</span> <span class="n">is_scalar</span> <span class="k">else</span> <span class="n">freqs</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">create_mel_filterbank</span><span class="p">(</span>
+    <span class="n">sr</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">,</span>
+    <span class="n">n_fft</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">512</span><span class="p">,</span>
+    <span class="n">n_mels</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">80</span><span class="p">,</span>
+    <span class="n">fmin</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
+    <span class="n">fmax</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Create Slaney-style Mel filterbank matrix of shape (n_mels, 1 + n_fft // 2)."""</span>
+    <span class="k">if</span> <span class="n">fmax</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">fmax</span> <span class="o">=</span> <span class="n">sr</span> <span class="o">/</span> <span class="mf">2.0</span>
+
+    <span class="n">cache_key</span> <span class="o">=</span> <span class="p">(</span><span class="n">sr</span><span class="p">,</span> <span class="n">n_fft</span><span class="p">,</span> <span class="n">n_mels</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="n">fmin</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="n">fmax</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">cache_key</span> <span class="ow">in</span> <span class="n">_MEL_FILTERBANK_CACHE</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">_MEL_FILTERBANK_CACHE</span><span class="p">[</span><span class="n">cache_key</span><span class="p">]</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">librosa</span>
+        <span class="n">fb</span> <span class="o">=</span> <span class="n">librosa</span><span class="o">.</span><span class="n">filters</span><span class="o">.</span><span class="n">mel</span><span class="p">(</span>
+            <span class="n">sr</span><span class="o">=</span><span class="n">sr</span><span class="p">,</span> <span class="n">n_fft</span><span class="o">=</span><span class="n">n_fft</span><span class="p">,</span> <span class="n">n_mels</span><span class="o">=</span><span class="n">n_mels</span><span class="p">,</span> <span class="n">fmin</span><span class="o">=</span><span class="n">fmin</span><span class="p">,</span> <span class="n">fmax</span><span class="o">=</span><span class="n">fmax</span><span class="p">,</span> <span class="n">norm</span><span class="o">=</span><span class="s2">"slaney"</span>
+        <span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="n">_MEL_FILTERBANK_CACHE</span><span class="p">[</span><span class="n">cache_key</span><span class="p">]</span> <span class="o">=</span> <span class="n">fb</span>
+        <span class="k">return</span> <span class="n">fb</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="n">fft_freqs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">sr</span> <span class="o">/</span> <span class="mf">2.0</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">n_fft</span> <span class="o">//</span> <span class="mi">2</span><span class="p">),</span> <span class="n">endpoint</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">mel_min</span> <span class="o">=</span> <span class="n">hz_to_mel_slaney</span><span class="p">(</span><span class="n">fmin</span><span class="p">)</span>
+    <span class="n">mel_max</span> <span class="o">=</span> <span class="n">hz_to_mel_slaney</span><span class="p">(</span><span class="n">fmax</span><span class="p">)</span>
+    <span class="n">mel_points</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">mel_min</span><span class="p">,</span> <span class="n">mel_max</span><span class="p">,</span> <span class="n">n_mels</span> <span class="o">+</span> <span class="mi">2</span><span class="p">)</span>
+    <span class="n">hz_points</span> <span class="o">=</span> <span class="n">mel_to_hz_slaney</span><span class="p">(</span><span class="n">mel_points</span><span class="p">)</span>
+
+    <span class="n">fdiff</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">hz_points</span><span class="p">)</span>
+    <span class="n">ramps</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">hz_points</span><span class="p">,</span> <span class="n">fft_freqs</span><span class="p">)</span>
+
+    <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">n_mels</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">n_fft</span> <span class="o">//</span> <span class="mi">2</span><span class="p">)),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_mels</span><span class="p">):</span>
+        <span class="n">lower</span> <span class="o">=</span> <span class="o">-</span><span class="n">ramps</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">/</span> <span class="n">fdiff</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+        <span class="n">upper</span> <span class="o">=</span> <span class="n">ramps</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">2</span><span class="p">]</span> <span class="o">/</span> <span class="n">fdiff</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="n">weights</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">upper</span><span class="p">))</span>
+
+    <span class="c1"># Slaney normalization: normalize each filter's area to 2 / (f[i+2] - f[i])</span>
+    <span class="n">enorm</span> <span class="o">=</span> <span class="mf">2.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">hz_points</span><span class="p">[</span><span class="mi">2</span> <span class="p">:</span> <span class="n">n_mels</span> <span class="o">+</span> <span class="mi">2</span><span class="p">]</span> <span class="o">-</span> <span class="n">hz_points</span><span class="p">[:</span><span class="n">n_mels</span><span class="p">])</span>
+    <span class="n">weights</span> <span class="o">*=</span> <span class="n">enorm</span><span class="p">[:,</span> <span class="n">np</span><span class="o">.</span><span class="n">newaxis</span><span class="p">]</span>
+    <span class="n">fb</span> <span class="o">=</span> <span class="n">weights</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="n">_MEL_FILTERBANK_CACHE</span><span class="p">[</span><span class="n">cache_key</span><span class="p">]</span> <span class="o">=</span> <span class="n">fb</span>
+    <span class="k">return</span> <span class="n">fb</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">compute_stft_numpy</span><span class="p">(</span>
+    <span class="n">signal</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span>
+    <span class="n">n_fft</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">512</span><span class="p">,</span>
+    <span class="n">hop_length</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">160</span><span class="p">,</span>
+    <span class="n">win_length</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">400</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Compute STFT power spectrum using NumPy matching PyTorch / NeMo."""</span>
+    <span class="n">signal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">signal</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="o">.</span><span class="n">flatten</span><span class="p">()</span>
+
+    <span class="c1"># Periodic=False Hann window of win_length</span>
+    <span class="n">window</span> <span class="o">=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">win_length</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">win_length</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)))</span>
+
+    <span class="c1"># Window centered in n_fft buffer</span>
+    <span class="n">padded_window</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_fft</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+    <span class="n">start</span> <span class="o">=</span> <span class="p">(</span><span class="n">n_fft</span> <span class="o">-</span> <span class="n">win_length</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span>
+    <span class="n">padded_window</span><span class="p">[</span><span class="n">start</span> <span class="p">:</span> <span class="n">start</span> <span class="o">+</span> <span class="n">win_length</span><span class="p">]</span> <span class="o">=</span> <span class="n">window</span>
+
+    <span class="c1"># Center padding using reflect mode</span>
+    <span class="n">pad_amount</span> <span class="o">=</span> <span class="n">n_fft</span> <span class="o">//</span> <span class="mi">2</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">signal</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">pad_amount</span><span class="p">:</span>
+        <span class="n">signal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">signal</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">pad_amount</span> <span class="o">-</span> <span class="nb">len</span><span class="p">(</span><span class="n">signal</span><span class="p">)),</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"constant"</span><span class="p">)</span>
+    <span class="n">padded_signal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">signal</span><span class="p">,</span> <span class="p">(</span><span class="n">pad_amount</span><span class="p">,</span> <span class="n">pad_amount</span><span class="p">),</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"reflect"</span><span class="p">)</span>
+
+    <span class="c1"># Frame extraction</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">all_frames</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">lib</span><span class="o">.</span><span class="n">stride_tricks</span><span class="o">.</span><span class="n">sliding_window_view</span><span class="p">(</span><span class="n">padded_signal</span><span class="p">,</span> <span class="n">window_shape</span><span class="o">=</span><span class="n">n_fft</span><span class="p">)</span>
+        <span class="n">frames</span> <span class="o">=</span> <span class="n">all_frames</span><span class="p">[::</span><span class="n">hop_length</span><span class="p">]</span>
+    <span class="k">except</span> <span class="ne">AttributeError</span><span class="p">:</span>
+        <span class="n">num_frames</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">padded_signal</span><span class="p">)</span> <span class="o">-</span> <span class="n">n_fft</span><span class="p">)</span> <span class="o">//</span> <span class="n">hop_length</span>
+        <span class="n">frames</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">lib</span><span class="o">.</span><span class="n">stride_tricks</span><span class="o">.</span><span class="n">as_strided</span><span class="p">(</span>
+            <span class="n">padded_signal</span><span class="p">,</span>
+            <span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="n">num_frames</span><span class="p">,</span> <span class="n">n_fft</span><span class="p">),</span>
+            <span class="n">strides</span><span class="o">=</span><span class="p">(</span><span class="n">padded_signal</span><span class="o">.</span><span class="n">strides</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">hop_length</span><span class="p">,</span> <span class="n">padded_signal</span><span class="o">.</span><span class="n">strides</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span>
+        <span class="p">)</span>
+
+    <span class="n">windowed_frames</span> <span class="o">=</span> <span class="n">frames</span> <span class="o">*</span> <span class="n">padded_window</span>
+    <span class="n">spec</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">rfft</span><span class="p">(</span><span class="n">windowed_frames</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="n">n_fft</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">power_spec</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">spec</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">T</span>
+    <span class="k">return</span> <span class="n">power_spec</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="extract_features">
+<a class="viewcode-back" href="../../index.html#pythaiasr.extract_features">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">extract_features</span><span class="p">(</span>
+    <span class="n">audio</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span>
+    <span class="n">sample_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">,</span>
+    <span class="n">n_mels</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">80</span><span class="p">,</span>
+    <span class="n">n_fft</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">512</span><span class="p">,</span>
+    <span class="n">win_length</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">400</span><span class="p">,</span>
+    <span class="n">hop_length</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">160</span><span class="p">,</span>
+    <span class="n">preemph</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.97</span><span class="p">,</span>
+    <span class="n">pad_to</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Extract 80-channel log-mel spectrogram features matching NeMo FastConformer."""</span>
+    <span class="c1"># 1. Pre-emphasis filter</span>
+    <span class="k">if</span> <span class="n">preemph</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">audio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">audio</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">audio</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">-</span> <span class="n">preemph</span> <span class="o">*</span> <span class="n">audio</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+
+    <span class="c1"># 2. Compute STFT power spectrum</span>
+    <span class="n">power_spec</span> <span class="o">=</span> <span class="n">compute_stft_numpy</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">n_fft</span><span class="o">=</span><span class="n">n_fft</span><span class="p">,</span> <span class="n">hop_length</span><span class="o">=</span><span class="n">hop_length</span><span class="p">,</span> <span class="n">win_length</span><span class="o">=</span><span class="n">win_length</span><span class="p">)</span>
+
+    <span class="c1"># 3. Apply Mel filterbank</span>
+    <span class="n">fb</span> <span class="o">=</span> <span class="n">create_mel_filterbank</span><span class="p">(</span><span class="n">sr</span><span class="o">=</span><span class="n">sample_rate</span><span class="p">,</span> <span class="n">n_fft</span><span class="o">=</span><span class="n">n_fft</span><span class="p">,</span> <span class="n">n_mels</span><span class="o">=</span><span class="n">n_mels</span><span class="p">,</span> <span class="n">fmin</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">fmax</span><span class="o">=</span><span class="n">sample_rate</span> <span class="o">/</span> <span class="mf">2.0</span><span class="p">)</span>
+    <span class="n">mel_spec</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">matmul</span><span class="p">(</span><span class="n">fb</span><span class="p">,</span> <span class="n">power_spec</span><span class="p">)</span>
+
+    <span class="c1"># 4. Log compression with zero guard</span>
+    <span class="n">mel_spec</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">mel_spec</span> <span class="o">+</span> <span class="p">(</span><span class="mf">2.0</span> <span class="o">**</span> <span class="o">-</span><span class="mi">24</span><span class="p">))</span>
+
+    <span class="c1"># 5. Per-feature normalization</span>
+    <span class="n">seq_len</span> <span class="o">=</span> <span class="n">mel_spec</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">mel_spec</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdims</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">std</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">mel_spec</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdims</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">norm_mel</span> <span class="o">=</span> <span class="p">(</span><span class="n">mel_spec</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">std</span> <span class="o">+</span> <span class="mf">1e-5</span><span class="p">)</span>
+
+    <span class="c1"># 6. Pad time dimension to multiple of pad_to</span>
+    <span class="k">if</span> <span class="n">pad_to</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="p">(</span><span class="n">norm_mel</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">%</span> <span class="n">pad_to</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="n">pad_amount</span> <span class="o">=</span> <span class="n">pad_to</span> <span class="o">-</span> <span class="p">(</span><span class="n">norm_mel</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">%</span> <span class="n">pad_to</span><span class="p">)</span>
+        <span class="n">norm_mel</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">norm_mel</span><span class="p">,</span> <span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">pad_amount</span><span class="p">)),</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"constant"</span><span class="p">,</span> <span class="n">constant_values</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+
+    <span class="n">features</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">expand_dims</span><span class="p">(</span><span class="n">norm_mel</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">features</span><span class="p">,</span> <span class="n">seq_len</span></div>
+
+
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># 2. Audio File Loader</span>
+<span class="c1"># ==============================================================================</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">resample_audio</span><span class="p">(</span><span class="n">audio</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">orig_sr</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">target_sr</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Resample 1D float32 audio from orig_sr to target_sr using librosa, scipy, or linear interpolation."""</span>
+    <span class="k">if</span> <span class="n">orig_sr</span> <span class="o">==</span> <span class="n">target_sr</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">audio</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">librosa</span>
+        <span class="k">return</span> <span class="n">librosa</span><span class="o">.</span><span class="n">resample</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">orig_sr</span><span class="o">=</span><span class="n">orig_sr</span><span class="p">,</span> <span class="n">target_sr</span><span class="o">=</span><span class="n">target_sr</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">signal</span>
+        <span class="n">gcd</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">gcd</span><span class="p">(</span><span class="n">orig_sr</span><span class="p">,</span> <span class="n">target_sr</span><span class="p">)</span>
+        <span class="n">up</span> <span class="o">=</span> <span class="n">target_sr</span> <span class="o">//</span> <span class="n">gcd</span>
+        <span class="n">down</span> <span class="o">=</span> <span class="n">orig_sr</span> <span class="o">//</span> <span class="n">gcd</span>
+        <span class="k">return</span> <span class="n">signal</span><span class="o">.</span><span class="n">resample_poly</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">up</span><span class="p">,</span> <span class="n">down</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">ImportError</span><span class="p">,</span> <span class="ne">AttributeError</span><span class="p">):</span>
+        <span class="k">pass</span>
+
+    <span class="c1"># Fallback to linear interpolation</span>
+    <span class="n">num_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span> <span class="o">*</span> <span class="n">target_sr</span> <span class="o">/</span> <span class="n">orig_sr</span><span class="p">)</span>
+    <span class="n">indices</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">num_samples</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">interp</span><span class="p">(</span><span class="n">indices</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">audio</span><span class="p">)),</span> <span class="n">audio</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="load_audio">
+<a class="viewcode-back" href="../../index.html#pythaiasr.load_audio">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">load_audio</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">],</span> <span class="n">target_sr</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Load audio file as single-channel (mono) float32 array at target sample rate."""</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+
+    <span class="c1"># Option A: soundfile</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">soundfile</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sf</span>
+        <span class="n">audio</span><span class="p">,</span> <span class="n">sr</span> <span class="o">=</span> <span class="n">sf</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">audio</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">sr</span> <span class="o">!=</span> <span class="n">target_sr</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">resample_audio</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">sr</span><span class="p">,</span> <span class="n">target_sr</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">audio</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="c1"># Option B: librosa</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">librosa</span>
+        <span class="n">audio</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">librosa</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">sr</span><span class="o">=</span><span class="n">target_sr</span><span class="p">,</span> <span class="n">mono</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">audio</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="c1"># Option C: scipy.io.wavfile</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.io</span><span class="w"> </span><span class="kn">import</span> <span class="n">wavfile</span>
+        <span class="n">sr</span><span class="p">,</span> <span class="n">audio</span> <span class="o">=</span> <span class="n">wavfile</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">audio</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">int16</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">audio</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span> <span class="o">/</span> <span class="mf">32768.0</span>
+        <span class="k">elif</span> <span class="n">audio</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">audio</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2147483648.0</span>
+        <span class="k">elif</span> <span class="n">audio</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">uint8</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="p">(</span><span class="n">audio</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span> <span class="o">-</span> <span class="mf">128.0</span><span class="p">)</span> <span class="o">/</span> <span class="mf">128.0</span>
+        <span class="k">if</span> <span class="n">audio</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">sr</span> <span class="o">!=</span> <span class="n">target_sr</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">resample_audio</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">sr</span><span class="p">,</span> <span class="n">target_sr</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">audio</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="c1"># Option D: wave module</span>
+    <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">".wav"</span><span class="p">):</span>
+        <span class="k">with</span> <span class="n">wave</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">wf</span><span class="p">:</span>
+            <span class="n">n_channels</span> <span class="o">=</span> <span class="n">wf</span><span class="o">.</span><span class="n">getnchannels</span><span class="p">()</span>
+            <span class="n">sampwidth</span> <span class="o">=</span> <span class="n">wf</span><span class="o">.</span><span class="n">getsampwidth</span><span class="p">()</span>
+            <span class="n">framerate</span> <span class="o">=</span> <span class="n">wf</span><span class="o">.</span><span class="n">getframerate</span><span class="p">()</span>
+            <span class="n">n_frames</span> <span class="o">=</span> <span class="n">wf</span><span class="o">.</span><span class="n">getnframes</span><span class="p">()</span>
+            <span class="n">raw_bytes</span> <span class="o">=</span> <span class="n">wf</span><span class="o">.</span><span class="n">readframes</span><span class="p">(</span><span class="n">n_frames</span><span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">sampwidth</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">frombuffer</span><span class="p">(</span><span class="n">raw_bytes</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int16</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span> <span class="o">/</span> <span class="mf">32768.0</span>
+            <span class="k">elif</span> <span class="n">sampwidth</span> <span class="o">==</span> <span class="mi">4</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">frombuffer</span><span class="p">(</span><span class="n">raw_bytes</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2147483648.0</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unsupported sample width: </span><span class="si">{</span><span class="n">sampwidth</span><span class="si">}</span><span class="s2"> bytes"</span><span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">n_channels</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">n_channels</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">framerate</span> <span class="o">!=</span> <span class="n">target_sr</span><span class="p">:</span>
+                <span class="n">data</span> <span class="o">=</span> <span class="n">resample_audio</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">framerate</span><span class="p">,</span> <span class="n">target_sr</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">data</span>
+
+    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+        <span class="s2">"Could not load audio. Please install soundfile (`pip install soundfile`) or librosa (`pip install librosa`)."</span>
+    <span class="p">)</span></div>
+
+
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># 3. FastConformer RNN-T ONNX Model Wrapper</span>
+<span class="c1"># ==============================================================================</span>
+
+<div class="viewcode-block" id="FastConformerRNNT">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">FastConformerRNNT</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""End-to-end inference pipeline for Typhoon FastConformer RNN-T ONNX models."""</span>
+
+<div class="viewcode-block" id="FastConformerRNNT.__init__">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT.__init__">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">encoder_path</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">decoder_path</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">vocab_path</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">device</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"auto"</span><span class="p">,</span>
+        <span class="n">max_symbols_per_step</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">10</span><span class="p">,</span>
+        <span class="n">model_dir</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="kn">import</span><span class="w"> </span><span class="nn">onnxruntime</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">ort</span>
+        <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span>
+                <span class="s2">"onnxruntime is required for Typhoon ASR. Please install it using:</span><span class="se">\n</span><span class="s2">"</span>
+                <span class="s2">"  pip install onnxruntime        # For CPU / Apple Silicon</span><span class="se">\n</span><span class="s2">"</span>
+                <span class="s2">"  pip install onnxruntime-gpu    # For NVIDIA CUDA</span><span class="se">\n</span><span class="s2">"</span>
+                <span class="s2">"Or install pythaiasr with: pip install pythaiasr[typhoon]"</span>
+            <span class="p">)</span>
+
+        <span class="c1"># If any path is not provided, download or load from ~/pythaiasr-data/typhoon-asr-realtime/</span>
+        <span class="k">if</span> <span class="n">encoder_path</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">decoder_path</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">vocab_path</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">def_enc</span><span class="p">,</span> <span class="n">def_dec</span><span class="p">,</span> <span class="n">def_voc</span> <span class="o">=</span> <span class="n">get_typhoon_model_files</span><span class="p">(</span><span class="n">model_dir</span><span class="o">=</span><span class="n">model_dir</span><span class="p">)</span>
+            <span class="n">encoder_path</span> <span class="o">=</span> <span class="n">encoder_path</span> <span class="ow">or</span> <span class="n">def_enc</span>
+            <span class="n">decoder_path</span> <span class="o">=</span> <span class="n">decoder_path</span> <span class="ow">or</span> <span class="n">def_dec</span>
+            <span class="n">vocab_path</span> <span class="o">=</span> <span class="n">vocab_path</span> <span class="ow">or</span> <span class="n">def_voc</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">encoder_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">encoder_path</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">decoder_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">decoder_path</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">vocab_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">vocab_path</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">max_symbols_per_step</span> <span class="o">=</span> <span class="n">max_symbols_per_step</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">encoder_path</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Encoder model not found: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">encoder_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">decoder_path</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Decoder model not found: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">decoder_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">vocab_path</span><span class="o">.</span><span class="n">exists</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Vocabulary file not found: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">vocab_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+        <span class="c1"># Load vocabulary</span>
+        <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">vocab_path</span><span class="p">,</span> <span class="s2">"r"</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">vocab</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">blank_id</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">vocab</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hidden_dim</span> <span class="o">=</span> <span class="mi">640</span>
+
+        <span class="n">providers</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolve_providers</span><span class="p">(</span><span class="n">device</span><span class="p">,</span> <span class="n">ort</span><span class="p">)</span>
+        <span class="n">opts</span> <span class="o">=</span> <span class="n">ort</span><span class="o">.</span><span class="n">SessionOptions</span><span class="p">()</span>
+        <span class="n">opts</span><span class="o">.</span><span class="n">graph_optimization_level</span> <span class="o">=</span> <span class="n">ort</span><span class="o">.</span><span class="n">GraphOptimizationLevel</span><span class="o">.</span><span class="n">ORT_ENABLE_ALL</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">encoder_session</span> <span class="o">=</span> <span class="n">ort</span><span class="o">.</span><span class="n">InferenceSession</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">encoder_path</span><span class="p">),</span> <span class="n">opts</span><span class="p">,</span> <span class="n">providers</span><span class="o">=</span><span class="n">providers</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">decoder_session</span> <span class="o">=</span> <span class="n">ort</span><span class="o">.</span><span class="n">InferenceSession</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">decoder_path</span><span class="p">),</span> <span class="n">opts</span><span class="p">,</span> <span class="n">providers</span><span class="o">=</span><span class="n">providers</span><span class="p">)</span></div>
+
+
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_resolve_providers</span><span class="p">(</span><span class="n">device</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">ort</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+        <span class="n">available</span> <span class="o">=</span> <span class="n">ort</span><span class="o">.</span><span class="n">get_available_providers</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">device</span> <span class="o">==</span> <span class="s2">"cuda"</span><span class="p">:</span>
+            <span class="k">if</span> <span class="s2">"CUDAExecutionProvider"</span> <span class="ow">in</span> <span class="n">available</span><span class="p">:</span>
+                <span class="k">return</span> <span class="p">[</span><span class="s2">"CUDAExecutionProvider"</span><span class="p">,</span> <span class="s2">"CPUExecutionProvider"</span><span class="p">]</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"CUDA requested, but 'CUDAExecutionProvider' is not available in onnxruntime."</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">device</span> <span class="o">==</span> <span class="s2">"coreml"</span><span class="p">:</span>
+            <span class="k">if</span> <span class="s2">"CoreMLExecutionProvider"</span> <span class="ow">in</span> <span class="n">available</span><span class="p">:</span>
+                <span class="k">return</span> <span class="p">[</span><span class="s2">"CoreMLExecutionProvider"</span><span class="p">,</span> <span class="s2">"CPUExecutionProvider"</span><span class="p">]</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"CoreML requested, but 'CoreMLExecutionProvider' is not available in onnxruntime."</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">device</span> <span class="o">==</span> <span class="s2">"cpu"</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[</span><span class="s2">"CPUExecutionProvider"</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>  <span class="c1"># auto</span>
+            <span class="k">if</span> <span class="s2">"CUDAExecutionProvider"</span> <span class="ow">in</span> <span class="n">available</span><span class="p">:</span>
+                <span class="k">return</span> <span class="p">[</span><span class="s2">"CUDAExecutionProvider"</span><span class="p">,</span> <span class="s2">"CPUExecutionProvider"</span><span class="p">]</span>
+            <span class="k">if</span> <span class="s2">"CoreMLExecutionProvider"</span> <span class="ow">in</span> <span class="n">available</span><span class="p">:</span>
+                <span class="k">return</span> <span class="p">[</span><span class="s2">"CoreMLExecutionProvider"</span><span class="p">,</span> <span class="s2">"CPUExecutionProvider"</span><span class="p">]</span>
+            <span class="k">return</span> <span class="p">[</span><span class="s2">"CPUExecutionProvider"</span><span class="p">]</span>
+
+<div class="viewcode-block" id="FastConformerRNNT.decode_token_ids">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT.decode_token_ids">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">decode_token_ids</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">token_ids</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Decode a sequence of vocabulary token IDs into readable Thai text."""</span>
+        <span class="n">pieces</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">tid</span> <span class="ow">in</span> <span class="n">token_ids</span><span class="p">:</span>
+            <span class="k">if</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">tid</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">vocab</span><span class="p">):</span>
+                <span class="n">token_str</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">vocab</span><span class="p">[</span><span class="n">tid</span><span class="p">]</span>
+                <span class="k">if</span> <span class="n">token_str</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"&lt;unk&gt;"</span><span class="p">,</span> <span class="s2">"&lt;s&gt;"</span><span class="p">,</span> <span class="s2">"&lt;/s&gt;"</span><span class="p">,</span> <span class="s2">"&lt;pad&gt;"</span><span class="p">,</span> <span class="s2">"&lt;bos&gt;"</span><span class="p">,</span> <span class="s2">"&lt;eos&gt;"</span><span class="p">}:</span>
+                    <span class="k">continue</span>
+                <span class="n">pieces</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">token_str</span><span class="p">)</span>
+        <span class="n">text</span> <span class="o">=</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">pieces</span><span class="p">)</span>
+        <span class="n">text</span> <span class="o">=</span> <span class="n">text</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"</span><span class="se">\u2581</span><span class="s2">"</span><span class="p">,</span> <span class="s2">" "</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">text</span></div>
+
+
+<div class="viewcode-block" id="FastConformerRNNT.greedy_decode">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT.greedy_decode">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">greedy_decode</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">encoder_outputs</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span>
+        <span class="n">encoded_lengths</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Perform autoregressive RNN-T greedy decoding over encoder outputs."""</span>
+        <span class="n">batch_size</span> <span class="o">=</span> <span class="n">encoder_outputs</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">results</span> <span class="o">=</span> <span class="p">[]</span>
+
+        <span class="k">for</span> <span class="n">b</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">batch_size</span><span class="p">):</span>
+            <span class="n">t_len</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">encoded_lengths</span><span class="p">[</span><span class="n">b</span><span class="p">])</span>
+            <span class="n">enc_b</span> <span class="o">=</span> <span class="n">encoder_outputs</span><span class="p">[</span><span class="n">b</span> <span class="p">:</span> <span class="n">b</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+
+            <span class="n">h</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">hidden_dim</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+            <span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">hidden_dim</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+
+            <span class="n">last_token</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">blank_id</span>
+            <span class="n">emitted_tokens</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="n">token_timestamps</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+
+            <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">t_len</span><span class="p">):</span>
+                <span class="n">enc_frame</span> <span class="o">=</span> <span class="n">enc_b</span><span class="p">[:,</span> <span class="p">:,</span> <span class="n">t</span> <span class="p">:</span> <span class="n">t</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+                <span class="n">symbols_added</span> <span class="o">=</span> <span class="mi">0</span>
+                <span class="k">while</span> <span class="n">symbols_added</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">max_symbols_per_step</span><span class="p">:</span>
+                    <span class="n">targets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="n">last_token</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+                    <span class="n">target_length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">1</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+
+                    <span class="n">outputs</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">next_h</span><span class="p">,</span> <span class="n">next_c</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">decoder_session</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+                        <span class="kc">None</span><span class="p">,</span>
+                        <span class="p">{</span>
+                            <span class="s2">"encoder_outputs"</span><span class="p">:</span> <span class="n">enc_frame</span><span class="p">,</span>
+                            <span class="s2">"targets"</span><span class="p">:</span> <span class="n">targets</span><span class="p">,</span>
+                            <span class="s2">"target_length"</span><span class="p">:</span> <span class="n">target_length</span><span class="p">,</span>
+                            <span class="s2">"input_states_1"</span><span class="p">:</span> <span class="n">h</span><span class="p">,</span>
+                            <span class="s2">"input_states_2"</span><span class="p">:</span> <span class="n">c</span><span class="p">,</span>
+                        <span class="p">},</span>
+                    <span class="p">)</span>
+
+                    <span class="n">logits</span> <span class="o">=</span> <span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="p">:]</span>
+                    <span class="n">predicted_token</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">logits</span><span class="p">))</span>
+
+                    <span class="k">if</span> <span class="n">predicted_token</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">blank_id</span><span class="p">:</span>
+                        <span class="k">break</span>
+                    <span class="k">else</span><span class="p">:</span>
+                        <span class="n">emitted_tokens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">predicted_token</span><span class="p">)</span>
+                        <span class="n">token_timestamps</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+                        <span class="n">last_token</span> <span class="o">=</span> <span class="n">predicted_token</span>
+                        <span class="n">h</span> <span class="o">=</span> <span class="n">next_h</span>
+                        <span class="n">c</span> <span class="o">=</span> <span class="n">next_c</span>
+                        <span class="n">symbols_added</span> <span class="o">+=</span> <span class="mi">1</span>
+
+            <span class="n">text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">decode_token_ids</span><span class="p">(</span><span class="n">emitted_tokens</span><span class="p">)</span>
+            <span class="n">results</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                <span class="p">{</span>
+                    <span class="s2">"tokens"</span><span class="p">:</span> <span class="n">emitted_tokens</span><span class="p">,</span>
+                    <span class="s2">"timestamps"</span><span class="p">:</span> <span class="n">token_timestamps</span><span class="p">,</span>
+                    <span class="s2">"text"</span><span class="p">:</span> <span class="n">text</span><span class="p">,</span>
+                <span class="p">}</span>
+            <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">results</span></div>
+
+
+<div class="viewcode-block" id="FastConformerRNNT.tokens_to_timestamp_chunks">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT.tokens_to_timestamp_chunks">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">tokens_to_timestamp_chunks</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">emitted_tokens</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span>
+        <span class="n">token_timestamps</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span>
+        <span class="n">sample_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">,</span>
+        <span class="n">mode</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Convert emitted tokens and their frame timestamps into timestamped chunks.</span>
+
+<span class="sd">        :param emitted_tokens: List of emitted vocabulary token IDs.</span>
+<span class="sd">        :param token_timestamps: List of encoder frame indices for each token.</span>
+<span class="sd">        :param sample_rate: Audio sampling rate in Hz (default: 16000).</span>
+<span class="sd">        :param mode: True, "word" for word/segment chunks, or "char"/"token" for character-level chunks.</span>
+<span class="sd">        :return: List of chunk dictionaries containing text, timestamp tuple, start, and end in seconds.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">emitted_tokens</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">token_timestamps</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[]</span>
+
+        <span class="c1"># 1280 audio samples per encoder frame (hop_length=160, 8x FastConformer subsampling)</span>
+        <span class="n">frame_duration</span> <span class="o">=</span> <span class="mf">1280.0</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">sample_rate</span><span class="p">)</span>
+        <span class="n">special_tokens</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"&lt;unk&gt;"</span><span class="p">,</span> <span class="s2">"&lt;s&gt;"</span><span class="p">,</span> <span class="s2">"&lt;/s&gt;"</span><span class="p">,</span> <span class="s2">"&lt;pad&gt;"</span><span class="p">,</span> <span class="s2">"&lt;bos&gt;"</span><span class="p">,</span> <span class="s2">"&lt;eos&gt;"</span><span class="p">}</span>
+
+        <span class="n">items</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">tid</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">emitted_tokens</span><span class="p">,</span> <span class="n">token_timestamps</span><span class="p">):</span>
+            <span class="k">if</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">tid</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">vocab</span><span class="p">):</span>
+                <span class="n">tok_str</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">vocab</span><span class="p">[</span><span class="n">tid</span><span class="p">]</span>
+                <span class="k">if</span> <span class="n">tok_str</span> <span class="ow">in</span> <span class="n">special_tokens</span><span class="p">:</span>
+                    <span class="k">continue</span>
+                <span class="n">items</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">tok_str</span><span class="p">,</span> <span class="n">t</span><span class="p">))</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">items</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[]</span>
+
+        <span class="c1"># Character / token level</span>
+        <span class="k">if</span> <span class="n">mode</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"char"</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">):</span>
+            <span class="n">char_chunks</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">for</span> <span class="n">tok_str</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+                <span class="n">piece</span> <span class="o">=</span> <span class="n">tok_str</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"</span><span class="se">\u2581</span><span class="s2">"</span><span class="p">,</span> <span class="s2">" "</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">piece</span><span class="p">:</span>
+                    <span class="k">continue</span>
+                <span class="n">s_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">t</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                <span class="n">e_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">((</span><span class="n">t</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                <span class="n">char_chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                    <span class="s2">"text"</span><span class="p">:</span> <span class="n">piece</span><span class="p">,</span>
+                    <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">s_time</span><span class="p">,</span> <span class="n">e_time</span><span class="p">),</span>
+                    <span class="s2">"start"</span><span class="p">:</span> <span class="n">s_time</span><span class="p">,</span>
+                    <span class="s2">"end"</span><span class="p">:</span> <span class="n">e_time</span><span class="p">,</span>
+                <span class="p">})</span>
+            <span class="k">return</span> <span class="n">char_chunks</span>
+
+        <span class="n">full_text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">decode_token_ids</span><span class="p">(</span><span class="n">emitted_tokens</span><span class="p">)</span>
+
+        <span class="c1"># Word level with PyThaiNLP if requested and available</span>
+        <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"word"</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="kn">from</span><span class="w"> </span><span class="nn">pythainlp.tokenize</span><span class="w"> </span><span class="kn">import</span> <span class="n">word_tokenize</span>
+                <span class="n">words</span> <span class="o">=</span> <span class="p">[</span><span class="n">w</span> <span class="k">for</span> <span class="n">w</span> <span class="ow">in</span> <span class="n">word_tokenize</span><span class="p">(</span><span class="n">full_text</span><span class="p">,</span> <span class="n">engine</span><span class="o">=</span><span class="s2">"newmm"</span><span class="p">)</span> <span class="k">if</span> <span class="n">w</span><span class="o">.</span><span class="n">strip</span><span class="p">()]</span>
+                <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">words</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+                    <span class="n">char_times</span> <span class="o">=</span> <span class="p">[]</span>
+                    <span class="k">for</span> <span class="n">tok_str</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+                        <span class="n">cleaned</span> <span class="o">=</span> <span class="n">tok_str</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"</span><span class="se">\u2581</span><span class="s2">"</span><span class="p">,</span> <span class="s2">" "</span><span class="p">)</span>
+                        <span class="k">for</span> <span class="n">ch</span> <span class="ow">in</span> <span class="n">cleaned</span><span class="p">:</span>
+                            <span class="n">char_times</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">ch</span><span class="p">,</span> <span class="n">t</span><span class="p">))</span>
+
+                    <span class="n">word_chunks</span> <span class="o">=</span> <span class="p">[]</span>
+                    <span class="n">idx</span> <span class="o">=</span> <span class="mi">0</span>
+                    <span class="k">for</span> <span class="n">word</span> <span class="ow">in</span> <span class="n">words</span><span class="p">:</span>
+                        <span class="k">while</span> <span class="n">idx</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">char_times</span><span class="p">)</span> <span class="ow">and</span> <span class="n">char_times</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">isspace</span><span class="p">():</span>
+                            <span class="n">idx</span> <span class="o">+=</span> <span class="mi">1</span>
+                        <span class="k">if</span> <span class="n">idx</span> <span class="o">&gt;=</span> <span class="nb">len</span><span class="p">(</span><span class="n">char_times</span><span class="p">):</span>
+                            <span class="k">break</span>
+                        <span class="n">word_chars</span> <span class="o">=</span> <span class="p">[</span><span class="n">ch</span> <span class="k">for</span> <span class="n">ch</span> <span class="ow">in</span> <span class="n">word</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">ch</span><span class="o">.</span><span class="n">isspace</span><span class="p">()]</span>
+                        <span class="n">matched_ts</span> <span class="o">=</span> <span class="p">[]</span>
+                        <span class="k">for</span> <span class="n">w_ch</span> <span class="ow">in</span> <span class="n">word_chars</span><span class="p">:</span>
+                            <span class="k">while</span> <span class="n">idx</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">char_times</span><span class="p">)</span> <span class="ow">and</span> <span class="n">char_times</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="n">w_ch</span><span class="p">:</span>
+                                <span class="n">idx</span> <span class="o">+=</span> <span class="mi">1</span>
+                            <span class="k">if</span> <span class="n">idx</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">char_times</span><span class="p">)</span> <span class="ow">and</span> <span class="n">char_times</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">w_ch</span><span class="p">:</span>
+                                <span class="n">matched_ts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">char_times</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="mi">1</span><span class="p">])</span>
+                                <span class="n">idx</span> <span class="o">+=</span> <span class="mi">1</span>
+                        <span class="k">if</span> <span class="n">matched_ts</span><span class="p">:</span>
+                            <span class="n">w_start</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">min</span><span class="p">(</span><span class="n">matched_ts</span><span class="p">)</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                            <span class="n">w_end</span> <span class="o">=</span> <span class="nb">round</span><span class="p">((</span><span class="nb">max</span><span class="p">(</span><span class="n">matched_ts</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                            <span class="n">word_chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                                <span class="s2">"text"</span><span class="p">:</span> <span class="n">word</span><span class="p">,</span>
+                                <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">w_start</span><span class="p">,</span> <span class="n">w_end</span><span class="p">),</span>
+                                <span class="s2">"start"</span><span class="p">:</span> <span class="n">w_start</span><span class="p">,</span>
+                                <span class="s2">"end"</span><span class="p">:</span> <span class="n">w_end</span><span class="p">,</span>
+                            <span class="p">})</span>
+                    <span class="k">if</span> <span class="n">word_chunks</span><span class="p">:</span>
+                        <span class="k">return</span> <span class="n">word_chunks</span>
+            <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+                <span class="k">pass</span>
+
+        <span class="c1"># Standard segment/word chunking (based on SentencePiece space tokens and pause detection)</span>
+        <span class="n">chunks</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">curr_tokens</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">curr_start_t</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">curr_end_t</span> <span class="o">=</span> <span class="kc">None</span>
+
+        <span class="k">for</span> <span class="n">tok_str</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+            <span class="n">is_new</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="n">curr_start_t</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">is_new</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="k">elif</span> <span class="n">tok_str</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"</span><span class="se">\u2581</span><span class="s2">"</span><span class="p">)</span> <span class="ow">or</span> <span class="n">tok_str</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">" "</span><span class="p">):</span>
+                <span class="n">is_new</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="k">elif</span> <span class="n">curr_end_t</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span><span class="n">t</span> <span class="o">-</span> <span class="n">curr_end_t</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mi">6</span><span class="p">:</span>  <span class="c1"># Pause &gt;= 0.48s</span>
+                <span class="n">is_new</span> <span class="o">=</span> <span class="kc">True</span>
+
+            <span class="k">if</span> <span class="n">is_new</span> <span class="ow">and</span> <span class="n">curr_tokens</span><span class="p">:</span>
+                <span class="n">chunk_text</span> <span class="o">=</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">curr_tokens</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"</span><span class="se">\u2581</span><span class="s2">"</span><span class="p">,</span> <span class="s2">" "</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                <span class="k">if</span> <span class="n">chunk_text</span><span class="p">:</span>
+                    <span class="n">s_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">curr_start_t</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                    <span class="n">e_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">((</span><span class="n">curr_end_t</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                    <span class="n">chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                        <span class="s2">"text"</span><span class="p">:</span> <span class="n">chunk_text</span><span class="p">,</span>
+                        <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">s_time</span><span class="p">,</span> <span class="n">e_time</span><span class="p">),</span>
+                        <span class="s2">"start"</span><span class="p">:</span> <span class="n">s_time</span><span class="p">,</span>
+                        <span class="s2">"end"</span><span class="p">:</span> <span class="n">e_time</span><span class="p">,</span>
+                    <span class="p">})</span>
+                <span class="n">curr_tokens</span> <span class="o">=</span> <span class="p">[]</span>
+                <span class="n">curr_start_t</span> <span class="o">=</span> <span class="n">t</span>
+
+            <span class="k">if</span> <span class="n">curr_start_t</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">curr_start_t</span> <span class="o">=</span> <span class="n">t</span>
+            <span class="n">curr_tokens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">tok_str</span><span class="p">)</span>
+            <span class="n">curr_end_t</span> <span class="o">=</span> <span class="n">t</span>
+
+        <span class="k">if</span> <span class="n">curr_tokens</span><span class="p">:</span>
+            <span class="n">chunk_text</span> <span class="o">=</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">curr_tokens</span><span class="p">)</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"</span><span class="se">\u2581</span><span class="s2">"</span><span class="p">,</span> <span class="s2">" "</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">chunk_text</span><span class="p">:</span>
+                <span class="n">s_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">curr_start_t</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                <span class="n">e_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">((</span><span class="n">curr_end_t</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">frame_duration</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                <span class="n">chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                    <span class="s2">"text"</span><span class="p">:</span> <span class="n">chunk_text</span><span class="p">,</span>
+                    <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">s_time</span><span class="p">,</span> <span class="n">e_time</span><span class="p">),</span>
+                    <span class="s2">"start"</span><span class="p">:</span> <span class="n">s_time</span><span class="p">,</span>
+                    <span class="s2">"end"</span><span class="p">:</span> <span class="n">e_time</span><span class="p">,</span>
+                <span class="p">})</span>
+
+        <span class="k">return</span> <span class="n">chunks</span></div>
+
+
+<div class="viewcode-block" id="FastConformerRNNT.transcribe">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT.transcribe">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">transcribe</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">audio_input</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">],</span>
+        <span class="n">sample_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">,</span>
+        <span class="n">return_timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Transcribe an audio file or audio array to Thai text.</span>
+
+<span class="sd">        :param audio_input: Path to audio file or float32 numpy audio array.</span>
+<span class="sd">        :param int sample_rate: Sample rate of the audio (default: 16000).</span>
+<span class="sd">        :param Optional[Union[bool, str]] return_timestamps: If True, returns a dictionary with</span>
+<span class="sd">            text, chunks, and timestamps. Also accepts "word" or "char".</span>
+<span class="sd">        :param Optional[Union[bool, str]] timestamps: Alias for return_timestamps.</span>
+<span class="sd">        :return: Thai text string (default) or dictionary with timestamps.</span>
+<span class="sd">        """</span>
+        <span class="n">use_timestamps</span> <span class="o">=</span> <span class="n">return_timestamps</span> <span class="k">if</span> <span class="n">return_timestamps</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">timestamps</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">audio_input</span><span class="p">,</span> <span class="p">(</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">)):</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">load_audio</span><span class="p">(</span><span class="n">audio_input</span><span class="p">,</span> <span class="n">target_sr</span><span class="o">=</span><span class="n">sample_rate</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">audio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">audio_input</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">audio</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="n">audio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+        <span class="n">features</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">extract_features</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">sample_rate</span><span class="o">=</span><span class="n">sample_rate</span><span class="p">)</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">features</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+
+        <span class="n">encoder_outputs</span><span class="p">,</span> <span class="n">encoded_lengths</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">encoder_session</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+            <span class="kc">None</span><span class="p">,</span>
+            <span class="p">{</span><span class="s2">"audio_signal"</span><span class="p">:</span> <span class="n">features</span><span class="p">,</span> <span class="s2">"length"</span><span class="p">:</span> <span class="n">length</span><span class="p">},</span>
+        <span class="p">)</span>
+
+        <span class="n">results</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">greedy_decode</span><span class="p">(</span><span class="n">encoder_outputs</span><span class="p">,</span> <span class="n">encoded_lengths</span><span class="p">)</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">results</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">text</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="s2">"text"</span><span class="p">]</span>
+
+        <span class="k">if</span> <span class="n">use_timestamps</span><span class="p">:</span>
+            <span class="n">chunks</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">tokens_to_timestamp_chunks</span><span class="p">(</span>
+                <span class="n">emitted_tokens</span><span class="o">=</span><span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"tokens"</span><span class="p">,</span> <span class="p">[]),</span>
+                <span class="n">token_timestamps</span><span class="o">=</span><span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"timestamps"</span><span class="p">,</span> <span class="p">[]),</span>
+                <span class="n">sample_rate</span><span class="o">=</span><span class="n">sample_rate</span><span class="p">,</span>
+                <span class="n">mode</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+            <span class="k">return</span> <span class="p">{</span>
+                <span class="s2">"text"</span><span class="p">:</span> <span class="n">text</span><span class="p">,</span>
+                <span class="s2">"chunks"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
+                <span class="s2">"timestamps"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
+            <span class="p">}</span>
+
+        <span class="k">return</span> <span class="n">text</span></div>
+
+
+<div class="viewcode-block" id="FastConformerRNNT.create_streaming_session">
+<a class="viewcode-back" href="../../index.html#pythaiasr.FastConformerRNNT.create_streaming_session">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">create_streaming_session</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">step_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.48</span><span class="p">,</span>
+        <span class="n">left_context_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.64</span><span class="p">,</span>
+        <span class="n">right_context_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.32</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamingTranscriber</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Create a stateful streaming session for real-time chunk transcription."""</span>
+        <span class="k">return</span> <span class="n">StreamingTranscriber</span><span class="p">(</span>
+            <span class="bp">self</span><span class="p">,</span>
+            <span class="n">step_sec</span><span class="o">=</span><span class="n">step_sec</span><span class="p">,</span>
+            <span class="n">left_context_sec</span><span class="o">=</span><span class="n">left_context_sec</span><span class="p">,</span>
+            <span class="n">right_context_sec</span><span class="o">=</span><span class="n">right_context_sec</span><span class="p">,</span>
+        <span class="p">)</span></div>
+</div>
+
+
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># 4. Stateful Streaming Transcribers</span>
+<span class="c1"># ==============================================================================</span>
+
+<div class="viewcode-block" id="StreamingTranscriber">
+<a class="viewcode-back" href="../../index.html#pythaiasr.StreamingTranscriber">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">StreamingTranscriber</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Low-latency streaming transcriber with sliding acoustic context window."""</span>
+
+<div class="viewcode-block" id="StreamingTranscriber.__init__">
+<a class="viewcode-back" href="../../index.html#pythaiasr.StreamingTranscriber.__init__">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">model</span><span class="p">:</span> <span class="n">FastConformerRNNT</span><span class="p">,</span>
+        <span class="n">sample_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">,</span>
+        <span class="n">step_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.48</span><span class="p">,</span>
+        <span class="n">left_context_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.64</span><span class="p">,</span>
+        <span class="n">right_context_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.32</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">model</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">sample_rate</span> <span class="o">=</span> <span class="n">sample_rate</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">step_sec</span> <span class="o">=</span> <span class="n">step_sec</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">left_context_sec</span> <span class="o">=</span> <span class="n">left_context_sec</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">right_context_sec</span> <span class="o">=</span> <span class="n">right_context_sec</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">step_sec</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">left_context_sec</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">right_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">right_context_sec</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">h</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">hidden_dim</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">hidden_dim</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">last_token</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">blank_id</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span></div>
+
+
+<div class="viewcode-block" id="StreamingTranscriber.reset">
+<a class="viewcode-back" href="../../index.html#pythaiasr.StreamingTranscriber.reset">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">reset</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Reset streaming state."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">h</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">c</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">last_token</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">blank_id</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="StreamingTranscriber.feed_chunk">
+<a class="viewcode-back" href="../../index.html#pythaiasr.StreamingTranscriber.feed_chunk">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">feed_chunk</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">chunk</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Feed audio chunk and return newly emitted text segment."""</span>
+        <span class="n">chunk</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">chunk</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">chunk</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">chunk</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">chunk</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">,</span> <span class="n">chunk</span><span class="p">])</span>
+
+        <span class="n">new_text_segments</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">while</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">)</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">right_samples</span><span class="p">):</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_decode_window</span><span class="p">(</span><span class="n">is_flush</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">text</span><span class="p">:</span>
+                <span class="n">new_text_segments</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+
+        <span class="n">max_history</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="mi">3</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">&gt;</span> <span class="n">max_history</span><span class="p">:</span>
+            <span class="n">trim</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">[</span><span class="n">trim</span><span class="p">:]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">-=</span> <span class="n">trim</span>
+
+        <span class="k">return</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">new_text_segments</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="StreamingTranscriber.flush">
+<a class="viewcode-back" href="../../index.html#pythaiasr.StreamingTranscriber.flush">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">flush</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Process any remaining audio in the buffer."""</span>
+        <span class="n">new_text_segments</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">while</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">):</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_decode_window</span><span class="p">(</span><span class="n">is_flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">text</span><span class="p">:</span>
+                <span class="n">new_text_segments</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+        <span class="k">return</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">new_text_segments</span><span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_decode_window</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">is_flush</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="n">cursor</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span>
+        <span class="n">total_len</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">cursor</span> <span class="o">&gt;=</span> <span class="n">total_len</span><span class="p">:</span>
+            <span class="k">return</span> <span class="s2">""</span>
+
+        <span class="n">win_start</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">cursor</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">is_flush</span><span class="p">:</span>
+            <span class="n">win_end</span> <span class="o">=</span> <span class="n">total_len</span>
+            <span class="n">step_end</span> <span class="o">=</span> <span class="n">total_len</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">win_end</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">total_len</span><span class="p">,</span> <span class="n">cursor</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">right_samples</span><span class="p">)</span>
+            <span class="n">step_end</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">total_len</span><span class="p">,</span> <span class="n">cursor</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span><span class="p">)</span>
+
+        <span class="n">window</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">[</span><span class="n">win_start</span><span class="p">:</span><span class="n">win_end</span><span class="p">]</span>
+        <span class="n">curr_start_sample</span> <span class="o">=</span> <span class="n">cursor</span> <span class="o">-</span> <span class="n">win_start</span>
+        <span class="n">curr_end_sample</span> <span class="o">=</span> <span class="n">step_end</span> <span class="o">-</span> <span class="n">win_start</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">=</span> <span class="n">step_end</span>
+
+        <span class="n">features</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">extract_features</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="n">sample_rate</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">)</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">features</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+
+        <span class="n">encoder_outputs</span><span class="p">,</span> <span class="n">encoded_lengths</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">encoder_session</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+            <span class="kc">None</span><span class="p">,</span>
+            <span class="p">{</span><span class="s2">"audio_signal"</span><span class="p">:</span> <span class="n">features</span><span class="p">,</span> <span class="s2">"length"</span><span class="p">:</span> <span class="n">length</span><span class="p">},</span>
+        <span class="p">)</span>
+
+        <span class="n">total_enc_frames</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">encoded_lengths</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+        <span class="n">start_frame</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">curr_start_sample</span> <span class="o">/</span> <span class="mf">1280.0</span><span class="p">))</span>
+        <span class="n">end_frame</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">curr_end_sample</span> <span class="o">/</span> <span class="mf">1280.0</span><span class="p">))</span>
+        <span class="n">end_frame</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">end_frame</span><span class="p">,</span> <span class="n">total_enc_frames</span><span class="p">)</span>
+
+        <span class="n">new_tokens</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">start_frame</span><span class="p">,</span> <span class="n">end_frame</span><span class="p">):</span>
+            <span class="n">enc_frame</span> <span class="o">=</span> <span class="n">encoder_outputs</span><span class="p">[:,</span> <span class="p">:,</span> <span class="n">t</span> <span class="p">:</span> <span class="n">t</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+            <span class="n">symbols_added</span> <span class="o">=</span> <span class="mi">0</span>
+            <span class="k">while</span> <span class="n">symbols_added</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">max_symbols_per_step</span><span class="p">:</span>
+                <span class="n">targets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="bp">self</span><span class="o">.</span><span class="n">last_token</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+                <span class="n">target_length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">1</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+
+                <span class="n">outputs</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">next_h</span><span class="p">,</span> <span class="n">next_c</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">decoder_session</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+                    <span class="kc">None</span><span class="p">,</span>
+                    <span class="p">{</span>
+                        <span class="s2">"encoder_outputs"</span><span class="p">:</span> <span class="n">enc_frame</span><span class="p">,</span>
+                        <span class="s2">"targets"</span><span class="p">:</span> <span class="n">targets</span><span class="p">,</span>
+                        <span class="s2">"target_length"</span><span class="p">:</span> <span class="n">target_length</span><span class="p">,</span>
+                        <span class="s2">"input_states_1"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">h</span><span class="p">,</span>
+                        <span class="s2">"input_states_2"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">c</span><span class="p">,</span>
+                    <span class="p">},</span>
+                <span class="p">)</span>
+
+                <span class="n">logits</span> <span class="o">=</span> <span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="p">:]</span>
+                <span class="n">pred_token</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">logits</span><span class="p">))</span>
+
+                <span class="k">if</span> <span class="n">pred_token</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">blank_id</span><span class="p">:</span>
+                    <span class="k">break</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">new_tokens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">pred_token</span><span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">pred_token</span><span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">last_token</span> <span class="o">=</span> <span class="n">pred_token</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">h</span> <span class="o">=</span> <span class="n">next_h</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">c</span> <span class="o">=</span> <span class="n">next_c</span>
+                    <span class="n">symbols_added</span> <span class="o">+=</span> <span class="mi">1</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">new_tokens</span><span class="p">:</span>
+            <span class="k">return</span> <span class="s2">""</span>
+
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">decode_token_ids</span><span class="p">(</span><span class="n">new_tokens</span><span class="p">)</span>
+
+<div class="viewcode-block" id="StreamingTranscriber.get_full_text">
+<a class="viewcode-back" href="../../index.html#pythaiasr.StreamingTranscriber.get_full_text">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_full_text</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return the accumulated transcription of the entire stream so far."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">decode_token_ids</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="p">)</span></div>
+</div>
+
+
+
+<div class="viewcode-block" id="RealtimeStreamASR">
+<a class="viewcode-back" href="../../index.html#pythaiasr.RealtimeStreamASR">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">RealtimeStreamASR</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Stream processor for low-latency FastConformer RNN-T inference with energy-based silence gating."""</span>
+
+<div class="viewcode-block" id="RealtimeStreamASR.__init__">
+<a class="viewcode-back" href="../../index.html#pythaiasr.RealtimeStreamASR.__init__">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">model</span><span class="p">:</span> <span class="n">FastConformerRNNT</span><span class="p">,</span>
+        <span class="n">sample_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16000</span><span class="p">,</span>
+        <span class="n">step_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.48</span><span class="p">,</span>
+        <span class="n">left_context_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.64</span><span class="p">,</span>
+        <span class="n">right_context_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.32</span><span class="p">,</span>
+        <span class="n">silence_threshold</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.005</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">model</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">sample_rate</span> <span class="o">=</span> <span class="n">sample_rate</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">step_sec</span> <span class="o">=</span> <span class="n">step_sec</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">left_context_sec</span> <span class="o">=</span> <span class="n">left_context_sec</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">right_context_sec</span> <span class="o">=</span> <span class="n">right_context_sec</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">silence_threshold</span> <span class="o">=</span> <span class="n">silence_threshold</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">step_sec</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">left_context_sec</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">right_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">right_context_sec</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">h</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">hidden_dim</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">hidden_dim</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">last_token</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">blank_id</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span></div>
+
+
+<div class="viewcode-block" id="RealtimeStreamASR.reset">
+<a class="viewcode-back" href="../../index.html#pythaiasr.RealtimeStreamASR.reset">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">reset</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Reset internal decoder state and buffers."""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">h</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">c</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">last_token</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">blank_id</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span></div>
+
+
+<div class="viewcode-block" id="RealtimeStreamASR.process_chunk">
+<a class="viewcode-back" href="../../index.html#pythaiasr.RealtimeStreamASR.process_chunk">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">process_chunk</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">chunk</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Feed incoming audio chunk and return newly emitted text segment."""</span>
+        <span class="n">chunk</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">chunk</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">chunk</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">chunk</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">chunk</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">,</span> <span class="n">chunk</span><span class="p">])</span>
+
+        <span class="n">new_text_segments</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">while</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">)</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">right_samples</span><span class="p">):</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_decode_window</span><span class="p">(</span><span class="n">is_flush</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">text</span><span class="p">:</span>
+                <span class="n">new_text_segments</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+
+        <span class="n">max_history</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="mi">3</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">&gt;</span> <span class="n">max_history</span><span class="p">:</span>
+            <span class="n">trim</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">[</span><span class="n">trim</span><span class="p">:]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">-=</span> <span class="n">trim</span>
+
+        <span class="k">return</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">new_text_segments</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="RealtimeStreamASR.flush">
+<a class="viewcode-back" href="../../index.html#pythaiasr.RealtimeStreamASR.flush">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">flush</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Process any remaining audio at the end of the stream."""</span>
+        <span class="n">new_text_segments</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">while</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">):</span>
+            <span class="n">text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_decode_window</span><span class="p">(</span><span class="n">is_flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">text</span><span class="p">:</span>
+                <span class="n">new_text_segments</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+        <span class="k">return</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">new_text_segments</span><span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_decode_window</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">is_flush</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="n">cursor</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span>
+        <span class="n">total_len</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">cursor</span> <span class="o">&gt;=</span> <span class="n">total_len</span><span class="p">:</span>
+            <span class="k">return</span> <span class="s2">""</span>
+
+        <span class="n">win_start</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">cursor</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">left_samples</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">is_flush</span><span class="p">:</span>
+            <span class="n">win_end</span> <span class="o">=</span> <span class="n">total_len</span>
+            <span class="n">step_end</span> <span class="o">=</span> <span class="n">total_len</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">win_end</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">total_len</span><span class="p">,</span> <span class="n">cursor</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">right_samples</span><span class="p">)</span>
+            <span class="n">step_end</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">total_len</span><span class="p">,</span> <span class="n">cursor</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">step_samples</span><span class="p">)</span>
+
+        <span class="n">window</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">[</span><span class="n">win_start</span><span class="p">:</span><span class="n">win_end</span><span class="p">]</span>
+
+        <span class="n">step_audio</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">audio_history</span><span class="p">[</span><span class="n">cursor</span><span class="p">:</span><span class="n">step_end</span><span class="p">]</span>
+        <span class="n">rms</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">step_audio</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)))</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">step_audio</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">0.0</span>
+
+        <span class="n">curr_start_sample</span> <span class="o">=</span> <span class="n">cursor</span> <span class="o">-</span> <span class="n">win_start</span>
+        <span class="n">curr_end_sample</span> <span class="o">=</span> <span class="n">step_end</span> <span class="o">-</span> <span class="n">win_start</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cursor_sample</span> <span class="o">=</span> <span class="n">step_end</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">silence_threshold</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">rms</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">silence_threshold</span><span class="p">:</span>
+            <span class="k">return</span> <span class="s2">""</span>
+
+        <span class="n">features</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">extract_features</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="n">sample_rate</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">)</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">features</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+
+        <span class="n">encoder_outputs</span><span class="p">,</span> <span class="n">encoded_lengths</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">encoder_session</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+            <span class="kc">None</span><span class="p">,</span>
+            <span class="p">{</span><span class="s2">"audio_signal"</span><span class="p">:</span> <span class="n">features</span><span class="p">,</span> <span class="s2">"length"</span><span class="p">:</span> <span class="n">length</span><span class="p">},</span>
+        <span class="p">)</span>
+
+        <span class="n">total_enc_frames</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">encoded_lengths</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+        <span class="n">start_frame</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">curr_start_sample</span> <span class="o">/</span> <span class="mf">1280.0</span><span class="p">))</span>
+        <span class="n">end_frame</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">curr_end_sample</span> <span class="o">/</span> <span class="mf">1280.0</span><span class="p">))</span>
+        <span class="n">end_frame</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">end_frame</span><span class="p">,</span> <span class="n">total_enc_frames</span><span class="p">)</span>
+
+        <span class="n">new_tokens</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">start_frame</span><span class="p">,</span> <span class="n">end_frame</span><span class="p">):</span>
+            <span class="n">enc_frame</span> <span class="o">=</span> <span class="n">encoder_outputs</span><span class="p">[:,</span> <span class="p">:,</span> <span class="n">t</span> <span class="p">:</span> <span class="n">t</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+            <span class="n">symbols_added</span> <span class="o">=</span> <span class="mi">0</span>
+            <span class="k">while</span> <span class="n">symbols_added</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">max_symbols_per_step</span><span class="p">:</span>
+                <span class="n">targets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="bp">self</span><span class="o">.</span><span class="n">last_token</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+                <span class="n">target_length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">1</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+
+                <span class="n">outputs</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">next_h</span><span class="p">,</span> <span class="n">next_c</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">decoder_session</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+                    <span class="kc">None</span><span class="p">,</span>
+                    <span class="p">{</span>
+                        <span class="s2">"encoder_outputs"</span><span class="p">:</span> <span class="n">enc_frame</span><span class="p">,</span>
+                        <span class="s2">"targets"</span><span class="p">:</span> <span class="n">targets</span><span class="p">,</span>
+                        <span class="s2">"target_length"</span><span class="p">:</span> <span class="n">target_length</span><span class="p">,</span>
+                        <span class="s2">"input_states_1"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">h</span><span class="p">,</span>
+                        <span class="s2">"input_states_2"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">c</span><span class="p">,</span>
+                    <span class="p">},</span>
+                <span class="p">)</span>
+
+                <span class="n">logits</span> <span class="o">=</span> <span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="p">:]</span>
+                <span class="n">pred_token</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">logits</span><span class="p">))</span>
+
+                <span class="k">if</span> <span class="n">pred_token</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">blank_id</span><span class="p">:</span>
+                    <span class="k">break</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">new_tokens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">pred_token</span><span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">pred_token</span><span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">last_token</span> <span class="o">=</span> <span class="n">pred_token</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">h</span> <span class="o">=</span> <span class="n">next_h</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">c</span> <span class="o">=</span> <span class="n">next_c</span>
+                    <span class="n">symbols_added</span> <span class="o">+=</span> <span class="mi">1</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">new_tokens</span><span class="p">:</span>
+            <span class="k">return</span> <span class="s2">""</span>
+
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">decode_token_ids</span><span class="p">(</span><span class="n">new_tokens</span><span class="p">)</span>
+
+<div class="viewcode-block" id="RealtimeStreamASR.get_full_transcript">
+<a class="viewcode-back" href="../../index.html#pythaiasr.RealtimeStreamASR.get_full_transcript">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_full_transcript</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return accumulated transcript of all emitted tokens."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">decode_token_ids</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">all_emitted_tokens</span><span class="p">)</span></div>
+</div>
+
+
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># 5. Microphone and File Streaming Utilities</span>
+<span class="c1"># ==============================================================================</span>
+
+<div class="viewcode-block" id="stream_from_mic">
+<a class="viewcode-back" href="../../index.html#pythaiasr.stream_from_mic">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">stream_from_mic</span><span class="p">(</span>
+    <span class="n">streamer</span><span class="p">:</span> <span class="n">RealtimeStreamASR</span><span class="p">,</span>
+    <span class="n">device_index</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">chunk_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.48</span><span class="p">,</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Capture live microphone audio and print real-time transcription to console."""</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">sounddevice</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sd</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span>
+            <span class="s2">"sounddevice is required for microphone streaming. "</span>
+            <span class="s2">"Please install it with: pip install sounddevice"</span>
+        <span class="p">)</span>
+
+    <span class="n">sample_rate</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">sample_rate</span>
+    <span class="n">block_size</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">chunk_sec</span><span class="p">)</span>
+    <span class="n">audio_q</span><span class="p">:</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="n">queue</span><span class="o">.</span><span class="n">Queue</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">mic_callback</span><span class="p">(</span><span class="n">indata</span><span class="p">,</span> <span class="n">frames</span><span class="p">,</span> <span class="n">time_info</span><span class="p">,</span> <span class="n">status</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">status</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="s2">[Audio Warning: </span><span class="si">{</span><span class="n">status</span><span class="si">}</span><span class="s2">]"</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
+        <span class="n">audio_q</span><span class="o">.</span><span class="n">put</span><span class="p">(</span><span class="n">indata</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">copy</span><span class="p">())</span>
+
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span> <span class="o">+</span> <span class="s2">"="</span> <span class="o">*</span> <span class="mi">60</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">" LIVE REAL-TIME ASR (Press Ctrl+C to Stop)"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">" Sample rate: </span><span class="si">{</span><span class="n">sample_rate</span><span class="si">}</span><span class="s2"> Hz | Chunk size: </span><span class="si">{</span><span class="n">chunk_sec</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">device_index</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">" Input Device Index: </span><span class="si">{</span><span class="n">device_index</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">" Speak into your microphone..."</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"="</span> <span class="o">*</span> <span class="mi">60</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">with</span> <span class="n">sd</span><span class="o">.</span><span class="n">InputStream</span><span class="p">(</span>
+            <span class="n">samplerate</span><span class="o">=</span><span class="n">sample_rate</span><span class="p">,</span>
+            <span class="n">channels</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+            <span class="n">dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">,</span>
+            <span class="n">blocksize</span><span class="o">=</span><span class="n">block_size</span><span class="p">,</span>
+            <span class="n">device</span><span class="o">=</span><span class="n">device_index</span><span class="p">,</span>
+            <span class="n">callback</span><span class="o">=</span><span class="n">mic_callback</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+                <span class="k">try</span><span class="p">:</span>
+                    <span class="n">chunk</span> <span class="o">=</span> <span class="n">audio_q</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">timeout</span><span class="o">=</span><span class="mf">0.1</span><span class="p">)</span>
+                <span class="k">except</span> <span class="n">queue</span><span class="o">.</span><span class="n">Empty</span><span class="p">:</span>
+                    <span class="k">continue</span>
+
+                <span class="n">text</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">process_chunk</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">text</span><span class="p">:</span>
+                    <span class="nb">print</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">" "</span><span class="p">,</span> <span class="n">flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="k">except</span> <span class="ne">KeyboardInterrupt</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="n">trailing_text</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">trailing_text</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">trailing_text</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">" "</span><span class="p">,</span> <span class="n">flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n\n</span><span class="s2">--- Session Finished ---"</span><span class="p">)</span>
+    <span class="n">full_text</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">get_full_transcript</span><span class="p">()</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"Final Transcript:"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">full_text</span> <span class="k">if</span> <span class="n">full_text</span> <span class="k">else</span> <span class="s2">"(No speech detected)"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"-------------------------</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="stream_from_file">
+<a class="viewcode-back" href="../../index.html#pythaiasr.stream_from_file">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">stream_from_file</span><span class="p">(</span>
+    <span class="n">streamer</span><span class="p">:</span> <span class="n">RealtimeStreamASR</span><span class="p">,</span>
+    <span class="n">file_path</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">],</span>
+    <span class="n">chunk_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.48</span><span class="p">,</span>
+    <span class="n">simulate_realtime</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Stream an existing audio file chunk-by-chunk to simulate live real-time input."""</span>
+    <span class="n">audio</span> <span class="o">=</span> <span class="n">load_audio</span><span class="p">(</span><span class="n">file_path</span><span class="p">,</span> <span class="n">target_sr</span><span class="o">=</span><span class="n">streamer</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">)</span>
+    <span class="n">chunk_samples</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">streamer</span><span class="o">.</span><span class="n">sample_rate</span> <span class="o">*</span> <span class="n">chunk_sec</span><span class="p">)</span>
+    <span class="n">total_samples</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span>
+    <span class="n">duration_sec</span> <span class="o">=</span> <span class="n">total_samples</span> <span class="o">/</span> <span class="n">streamer</span><span class="o">.</span><span class="n">sample_rate</span>
+
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span> <span class="o">+</span> <span class="s2">"="</span> <span class="o">*</span> <span class="mi">60</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">" STREAMING FROM FILE: </span><span class="si">{</span><span class="n">file_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">" Duration: </span><span class="si">{</span><span class="n">duration_sec</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">s | Chunk: </span><span class="si">{</span><span class="n">chunk_sec</span><span class="si">}</span><span class="s2">s | Real-time pacing: </span><span class="si">{</span><span class="n">simulate_realtime</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"="</span> <span class="o">*</span> <span class="mi">60</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="n">start_time</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+    <span class="n">num_chunks</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">total_samples</span> <span class="o">/</span> <span class="n">chunk_samples</span><span class="p">))</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">num_chunks</span><span class="p">):</span>
+            <span class="n">t_chunk_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+            <span class="n">start_idx</span> <span class="o">=</span> <span class="n">i</span> <span class="o">*</span> <span class="n">chunk_samples</span>
+            <span class="n">end_idx</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">start_idx</span> <span class="o">+</span> <span class="n">chunk_samples</span><span class="p">,</span> <span class="n">total_samples</span><span class="p">)</span>
+            <span class="n">chunk</span> <span class="o">=</span> <span class="n">audio</span><span class="p">[</span><span class="n">start_idx</span><span class="p">:</span><span class="n">end_idx</span><span class="p">]</span>
+
+            <span class="n">text</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">process_chunk</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">text</span><span class="p">:</span>
+                <span class="nb">print</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">" "</span><span class="p">,</span> <span class="n">flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">simulate_realtime</span><span class="p">:</span>
+                <span class="n">elapsed</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="n">t_chunk_start</span>
+                <span class="n">sleep_time</span> <span class="o">=</span> <span class="n">chunk_sec</span> <span class="o">-</span> <span class="n">elapsed</span>
+                <span class="k">if</span> <span class="n">sleep_time</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="n">sleep_time</span><span class="p">)</span>
+
+    <span class="k">except</span> <span class="ne">KeyboardInterrupt</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">[Interrupted by user]"</span><span class="p">)</span>
+
+    <span class="n">trailing_text</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">trailing_text</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">trailing_text</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">" "</span><span class="p">,</span> <span class="n">flush</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="n">total_elapsed</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="n">start_time</span>
+    <span class="n">rtf</span> <span class="o">=</span> <span class="n">total_elapsed</span> <span class="o">/</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">duration_sec</span><span class="p">)</span>
+
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n\n</span><span class="s2">"</span> <span class="o">+</span> <span class="s2">"="</span> <span class="o">*</span> <span class="mi">60</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"Final Transcript:"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">streamer</span><span class="o">.</span><span class="n">get_full_transcript</span><span class="p">())</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="s2">Stats: Processed </span><span class="si">{</span><span class="n">duration_sec</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">s audio in </span><span class="si">{</span><span class="n">total_elapsed</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">s (RTF: </span><span class="si">{</span><span class="n">rtf</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">x)"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"="</span> <span class="o">*</span> <span class="mi">60</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="list_audio_devices">
+<a class="viewcode-back" href="../../index.html#pythaiasr.list_audio_devices">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">list_audio_devices</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""Print all available audio input devices."""</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">sounddevice</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sd</span>
+        <span class="n">devices</span> <span class="o">=</span> <span class="n">sd</span><span class="o">.</span><span class="n">query_devices</span><span class="p">()</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">Available Audio Input Devices:"</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"-"</span> <span class="o">*</span> <span class="mi">50</span><span class="p">)</span>
+        <span class="n">found</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">for</span> <span class="n">idx</span><span class="p">,</span> <span class="n">dev</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">devices</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">dev</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"max_input_channels"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">" [</span><span class="si">{</span><span class="n">idx</span><span class="si">}</span><span class="s2">] </span><span class="si">{</span><span class="n">dev</span><span class="p">[</span><span class="s1">'name'</span><span class="p">]</span><span class="si">}</span><span class="s2"> (Channels: </span><span class="si">{</span><span class="n">dev</span><span class="p">[</span><span class="s1">'max_input_channels'</span><span class="p">]</span><span class="si">}</span><span class="s2">, Default SR: </span><span class="si">{</span><span class="n">dev</span><span class="p">[</span><span class="s1">'default_samplerate'</span><span class="p">]</span><span class="si">}</span><span class="s2"> Hz)"</span><span class="p">)</span>
+                <span class="n">found</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">found</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">" No audio input devices found."</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"-"</span> <span class="o">*</span> <span class="mi">50</span> <span class="o">+</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span><span class="s2">"Please install sounddevice to list devices: pip install sounddevice"</span><span class="p">)</span></div>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021-2026, PyThaiASR (Apache Software License 2.0).</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

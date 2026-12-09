@@ -1,0 +1,1088 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pythaiasr &mdash; PyThaiASR a90b69c documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=f7d67633"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            PyThaiASR
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <!-- Local TOC -->
+              <div class="local-toc"></div>
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">PyThaiASR</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="index.html">Module code</a></li>
+      <li class="breadcrumb-item active">pythaiasr</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for pythaiasr</h1><div class="highlight"><pre>
+<span></span><span class="c1"># -*- coding: utf-8 -*-</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Union</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+    <span class="n">np</span> <span class="o">=</span> <span class="kc">None</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">torchaudio</span>
+<span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+    <span class="n">torch</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">torchaudio</span> <span class="o">=</span> <span class="kc">None</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">transformers.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">hf_logging</span>
+    <span class="n">hf_logging</span><span class="o">.</span><span class="n">set_verbosity</span><span class="p">(</span><span class="mi">40</span><span class="p">)</span>
+<span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+    <span class="k">pass</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.download</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">get_pythaiasr_path</span><span class="p">,</span>
+    <span class="n">get_typhoon_model_files</span><span class="p">,</span>
+    <span class="n">get_diarization_model_files</span><span class="p">,</span>
+    <span class="n">get_nemotron_diarization_model_files</span><span class="p">,</span>
+    <span class="n">get_nemotron_asr_model_files</span><span class="p">,</span>
+    <span class="n">get_typhoon_nemotron_asr_model_files</span><span class="p">,</span>
+    <span class="n">get_lomasub_asr_model_files</span><span class="p">,</span>
+    <span class="n">get_typhoon_edge_asr_model_files</span><span class="p">,</span>
+    <span class="n">get_typhoon_edge_streaming_asr_model_files</span><span class="p">,</span>
+    <span class="n">get_visai_openspeech_offline_model_files</span><span class="p">,</span>
+    <span class="n">get_visai_openspeech_streaming_model_files</span><span class="p">,</span>
+    <span class="n">get_visai_openspeech_align_model_files</span><span class="p">,</span>
+    <span class="n">download_file</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.typhoon</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">FastConformerRNNT</span><span class="p">,</span>
+    <span class="n">RealtimeStreamASR</span><span class="p">,</span>
+    <span class="n">StreamingTranscriber</span><span class="p">,</span>
+    <span class="n">stream_from_mic</span><span class="p">,</span>
+    <span class="n">stream_from_file</span><span class="p">,</span>
+    <span class="n">list_audio_devices</span><span class="p">,</span>
+    <span class="n">extract_features</span><span class="p">,</span>
+    <span class="n">load_audio</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.typhoon_nemotron_asr</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">NemotronStreamingASR</span><span class="p">,</span>
+    <span class="n">NemotronASR</span><span class="p">,</span>
+    <span class="n">NemotronStreamASR</span><span class="p">,</span>
+    <span class="n">RealtimeStreamNemotron</span><span class="p">,</span>
+    <span class="n">extract_nemotron_features</span><span class="p">,</span>
+    <span class="n">TyphoonNemotronStreamingASR</span><span class="p">,</span>
+    <span class="n">TyphoonNemotronASR</span><span class="p">,</span>
+    <span class="n">TyphoonNemotronStreamASR</span><span class="p">,</span>
+    <span class="n">RealtimeStreamTyphoonNemotron</span><span class="p">,</span>
+    <span class="n">extract_typhoon_nemotron_features</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.lomasub</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">LomasubWhisperASR</span><span class="p">,</span>
+    <span class="n">LomasubASR</span><span class="p">,</span>
+    <span class="n">WhisperBPETokenizer</span><span class="p">,</span>
+    <span class="n">extract_whisper_features</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.typhoon_edge</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">TyphoonASREdge</span><span class="p">,</span>
+    <span class="n">TyphoonEdgeASR</span><span class="p">,</span>
+    <span class="n">TyphoonASREdgeStreaming</span><span class="p">,</span>
+    <span class="n">TyphoonEdgeStreamingASR</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.visai_openspeech</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">VisaiOpenSpeechOffline</span><span class="p">,</span>
+    <span class="n">VisaiOpenSpeechASR</span><span class="p">,</span>
+    <span class="n">VisaiOpenSpeechStreaming</span><span class="p">,</span>
+    <span class="n">VisaiOpenSpeechStreamingASR</span><span class="p">,</span>
+    <span class="n">VisaiStreamingSession</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.visai_align</span><span class="w"> </span><span class="kn">import</span> <span class="n">AlignError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.diarization</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">Diarization</span><span class="p">,</span>
+    <span class="n">NemotronDiarization</span><span class="p">,</span>
+    <span class="n">Nemotron3Diarization</span><span class="p">,</span>
+    <span class="n">diarize</span><span class="p">,</span>
+    <span class="n">asr_diarize</span><span class="p">,</span>
+    <span class="n">merge_same_speaker_segments</span><span class="p">,</span>
+    <span class="n">segments_to_rttm</span><span class="p">,</span>
+    <span class="n">extract_speaker_dict</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="c1"># Friendly aliases</span>
+<span class="n">TyphoonASR</span> <span class="o">=</span> <span class="n">FastConformerRNNT</span>
+
+
+
+<span class="c1"># VISAI OpenSpeech offline model names (also the models `align` accepts)</span>
+<span class="n">VISAI_OFFLINE_MODELS</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"visai_openspeech"</span><span class="p">,</span>
+    <span class="s2">"visai-openspeech"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline"</span><span class="p">,</span>
+    <span class="s2">"visai-openspeech-offline"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_fp32"</span><span class="p">,</span>
+    <span class="s2">"visai-openspeech-offline-fp32"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_int8"</span><span class="p">,</span>
+    <span class="s2">"visai-openspeech-offline-int8"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_int4"</span><span class="p">,</span>
+    <span class="s2">"visai-openspeech-offline-int4"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_ctc"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_ctc_fp32"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_ctc_int8"</span><span class="p">,</span>
+    <span class="s2">"visai_openspeech_offline_ctc_int4"</span><span class="p">,</span>
+    <span class="s2">"VISAI-AI/visai-openspeech-offline-flash-preview"</span><span class="p">,</span>
+    <span class="s2">"pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx"</span><span class="p">,</span>
+    <span class="s2">"pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int8"</span><span class="p">,</span>
+    <span class="s2">"pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int4"</span><span class="p">,</span>
+<span class="p">)</span>
+
+
+<div class="viewcode-block" id="ASR">
+<a class="viewcode-back" href="../index.html#pythaiasr.ASR">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">ASR</span><span class="p">:</span>
+<div class="viewcode-block" id="ASR.__init__">
+<a class="viewcode-back" href="../index.html#pythaiasr.ASR.__init__">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">model</span><span class="p">:</span> <span class="nb">str</span><span class="o">=</span><span class="s2">"typhoon_asr"</span><span class="p">,</span> <span class="n">lm</span><span class="p">:</span> <span class="nb">bool</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">device</span><span class="p">:</span> <span class="nb">str</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        :param str model: The ASR model name</span>
+<span class="sd">        :param bool lm: Use language model (default is False and except *airesearch/wav2vec2-large-xlsr-53-th* model)</span>
+<span class="sd">        :param str device: device</span>
+<span class="sd">        </span>
+<span class="sd">        **Options for model**</span>
+<span class="sd">            * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (offline &amp; realtime)</span>
+<span class="sd">            * *typhoon_asr_edge* / *typhoon-asr-edge* (INT8) / *typhoon_asr_edge_fp32* / *pythainlp/pythaiasr-typhoon-asr-edge-onnx* (FP32) - Typhoon ASR Edge FastConformer TDT+CTC ONNX models</span>
+<span class="sd">            * *typhoon_asr_edge_streaming* / *typhoon-asr-edge-streaming* (INT8) / *typhoon_asr_edge_streaming_int4* (INT4) / *typhoon_asr_edge_streaming_fp32* / *pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx* (FP32) - Typhoon ASR Edge Streaming FastConformer TDT+CTC ONNX models</span>
+<span class="sd">            * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models</span>
+<span class="sd">            * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models</span>
+<span class="sd">            * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
+<span class="sd">            * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])</span>
+<span class="sd">            * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])</span>
+<span class="sd">            * *biodatlab/whisper-small-th-combined* - Thai Whisper small model (requires pythaiasr[torch])</span>
+<span class="sd">            * *biodatlab/whisper-th-medium-combined* - Thai Whisper medium model (requires pythaiasr[torch])</span>
+<span class="sd">            * *biodatlab/whisper-th-large-combined* - Thai Whisper large model (requires pythaiasr[torch])</span>
+<span class="sd">            * *biodatlab/whisper-th-medium-timestamp* - Thai Whisper medium model with timestamp support (requires pythaiasr[torch])</span>
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="o">=</span> <span class="n">model</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">support_model</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"airesearch/wav2vec2-large-xlsr-53-th"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-small-th-combined"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-th-medium-combined"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-th-large-combined"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-th-medium-timestamp"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-realtime"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/typhoon-asr-realtime-onnx"</span><span class="p">,</span>
+            <span class="s2">"typhoon_nemotron_asr"</span><span class="p">,</span>
+            <span class="s2">"typhoon-nemotron-asr"</span><span class="p">,</span>
+            <span class="s2">"typhoon_nemotron_asr_int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon-nemotron-asr-int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon_nemotron_asr_fp32"</span><span class="p">,</span>
+            <span class="s2">"typhoon-nemotron-asr-fp32"</span><span class="p">,</span>
+            <span class="s2">"nemotron_asr"</span><span class="p">,</span>
+            <span class="s2">"nemotron-asr"</span><span class="p">,</span>
+            <span class="s2">"nemotron_asr_int4"</span><span class="p">,</span>
+            <span class="s2">"nemotron-asr-int4"</span><span class="p">,</span>
+            <span class="s2">"nemotron_asr_fp32"</span><span class="p">,</span>
+            <span class="s2">"nemotron-asr-fp32"</span><span class="p">,</span>
+            <span class="s2">"nemotron-3.5-asr-streaming-0.6b"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/nemotron-3.5-asr-streaming-0.6b-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx"</span><span class="p">,</span>
+            <span class="s2">"lomasub"</span><span class="p">,</span>
+            <span class="s2">"lomasub_open"</span><span class="p">,</span>
+            <span class="s2">"lomasub-open"</span><span class="p">,</span>
+            <span class="s2">"lomasub_open_int4"</span><span class="p">,</span>
+            <span class="s2">"lomasub-open-int4"</span><span class="p">,</span>
+            <span class="s2">"lomasub_open_fp32"</span><span class="p">,</span>
+            <span class="s2">"lomasub-open-fp32"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-lomasub-open-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-lomasub-open-onnx"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_fp32"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-fp32"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming_int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming-int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming_int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming-int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming_fp32"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming-fp32"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-offline"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_fp32"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-offline-fp32"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_int8"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-offline-int8"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_int4"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-offline-int4"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_ctc"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_ctc_fp32"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_ctc_int8"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_offline_ctc_int4"</span><span class="p">,</span>
+            <span class="s2">"VISAI-AI/visai-openspeech-offline-flash-preview"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming_fp32"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming-fp32"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming_int8"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming-int8"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming_int4"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming-int4"</span><span class="p">,</span>
+            <span class="s2">"VISAI-AI/visai-openspeech-streaming-flash-preview"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">whisper_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"biodatlab/whisper-small-th-combined"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-th-medium-combined"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-th-large-combined"</span><span class="p">,</span>
+            <span class="s2">"biodatlab/whisper-th-medium-timestamp"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">typhoon_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"typhoon_asr"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-realtime"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/typhoon-asr-realtime-onnx"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">nemotron_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"typhoon_nemotron_asr"</span><span class="p">,</span>
+            <span class="s2">"typhoon-nemotron-asr"</span><span class="p">,</span>
+            <span class="s2">"typhoon_nemotron_asr_int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon-nemotron-asr-int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon_nemotron_asr_fp32"</span><span class="p">,</span>
+            <span class="s2">"typhoon-nemotron-asr-fp32"</span><span class="p">,</span>
+            <span class="s2">"nemotron_asr"</span><span class="p">,</span>
+            <span class="s2">"nemotron-asr"</span><span class="p">,</span>
+            <span class="s2">"nemotron_asr_int4"</span><span class="p">,</span>
+            <span class="s2">"nemotron-asr-int4"</span><span class="p">,</span>
+            <span class="s2">"nemotron_asr_fp32"</span><span class="p">,</span>
+            <span class="s2">"nemotron-asr-fp32"</span><span class="p">,</span>
+            <span class="s2">"nemotron-3.5-asr-streaming-0.6b"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/nemotron-3.5-asr-streaming-0.6b-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx"</span><span class="p">,</span>
+            <span class="s2">"wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">lomasub_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"lomasub"</span><span class="p">,</span>
+            <span class="s2">"lomasub_open"</span><span class="p">,</span>
+            <span class="s2">"lomasub-open"</span><span class="p">,</span>
+            <span class="s2">"lomasub_open_int4"</span><span class="p">,</span>
+            <span class="s2">"lomasub-open-int4"</span><span class="p">,</span>
+            <span class="s2">"lomasub_open_fp32"</span><span class="p">,</span>
+            <span class="s2">"lomasub-open-fp32"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-lomasub-open-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-lomasub-open-onnx"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">typhoon_edge_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"typhoon_asr_edge"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_fp32"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-fp32"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming_int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming-int8"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming_int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming-int4"</span><span class="p">,</span>
+            <span class="s2">"typhoon_asr_edge_streaming_fp32"</span><span class="p">,</span>
+            <span class="s2">"typhoon-asr-edge-streaming-fp32"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int4"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">visai_offline_models</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">VISAI_OFFLINE_MODELS</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">visai_streaming_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"visai_openspeech_streaming"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming_fp32"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming-fp32"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming_int8"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming-int8"</span><span class="p">,</span>
+            <span class="s2">"visai_openspeech_streaming_int4"</span><span class="p">,</span>
+            <span class="s2">"visai-openspeech-streaming-int4"</span><span class="p">,</span>
+            <span class="s2">"VISAI-AI/visai-openspeech-streaming-flash-preview"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4"</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="k">assert</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">support_model</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Model </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="si">}</span><span class="s2"> is not in supported models: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">support_model</span><span class="si">}</span><span class="s2">"</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">lm</span> <span class="o">=</span> <span class="n">lm</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_typhoon</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">typhoon_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_typhoon_edge</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">typhoon_edge_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_visai_offline</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">visai_offline_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_visai_streaming</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">visai_streaming_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_nemotron</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">nemotron_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_lomasub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">lomasub_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_whisper</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">whisper_models</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_typhoon</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">FastConformerRNNT</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_typhoon_edge</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="n">is_streaming</span> <span class="o">=</span> <span class="s2">"streaming"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span>
+            <span class="k">if</span> <span class="s2">"fp32"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="p">(</span>
+                <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-onnx"</span><span class="p">,</span>
+                <span class="s2">"pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx"</span><span class="p">,</span>
+            <span class="p">):</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"fp32"</span>
+            <span class="k">elif</span> <span class="s2">"int4"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int4"</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int8"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">TyphoonASREdge</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">,</span> <span class="n">streaming</span><span class="o">=</span><span class="n">is_streaming</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_nemotron</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="n">prec</span> <span class="o">=</span> <span class="s2">"fp32"</span> <span class="k">if</span> <span class="s2">"fp32"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="k">else</span> <span class="s2">"int4"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">NemotronStreamingASR</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_lomasub</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="n">prec</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="s2">"fp32"</span>
+                <span class="k">if</span> <span class="p">(</span><span class="s2">"fp32"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="o">==</span> <span class="s2">"pythainlp/pythaiasr-lomasub-open-onnx"</span><span class="p">)</span>
+                <span class="k">else</span> <span class="s2">"int4"</span>
+            <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">LomasubWhisperASR</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_visai_offline</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="k">if</span> <span class="s2">"int4"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int4"</span>
+            <span class="k">elif</span> <span class="s2">"int8"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int8"</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"fp32"</span>
+            <span class="n">mode</span> <span class="o">=</span> <span class="s2">"ctc"</span> <span class="k">if</span> <span class="s2">"_ctc"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="k">else</span> <span class="s2">"decoder"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">VisaiOpenSpeechOffline</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="n">mode</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_visai_streaming</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="k">if</span> <span class="s2">"int4"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int4"</span>
+            <span class="k">elif</span> <span class="s2">"int8"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int8"</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"fp32"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">VisaiOpenSpeechStreaming</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+
+        <span class="k">if</span> <span class="n">torch</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">torchaudio</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"torch and torchaudio are required for </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="si">}</span><span class="s2">. "</span>
+                <span class="s2">"Install them with: pip install pythaiasr[torch]"</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">device</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">device</span><span class="p">(</span><span class="s1">'cuda'</span> <span class="k">if</span> <span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">is_available</span><span class="p">()</span> <span class="k">else</span> <span class="s1">'cpu'</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_whisper</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">transformers</span><span class="w"> </span><span class="kn">import</span> <span class="n">WhisperProcessor</span><span class="p">,</span> <span class="n">WhisperForConditionalGeneration</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">processor</span> <span class="o">=</span> <span class="n">WhisperProcessor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">WhisperForConditionalGeneration</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">lm</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">transformers</span><span class="w"> </span><span class="kn">import</span> <span class="n">Wav2Vec2ForCTC</span><span class="p">,</span> <span class="n">Wav2Vec2Processor</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">processor</span> <span class="o">=</span> <span class="n">Wav2Vec2Processor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">Wav2Vec2ForCTC</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">transformers</span><span class="w"> </span><span class="kn">import</span> <span class="n">AutoProcessor</span><span class="p">,</span> <span class="n">AutoModelForCTC</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">processor</span> <span class="o">=</span> <span class="n">AutoProcessor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">AutoModelForCTC</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="ASR.speech_file_to_array_fn">
+<a class="viewcode-back" href="../index.html#pythaiasr.ASR.speech_file_to_array_fn">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">speech_file_to_array_fn</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">batch</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">torchaudio</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span><span class="s2">"torchaudio is required for audio loading. Install it with: pip install torchaudio"</span><span class="p">)</span>
+        <span class="n">speech_array</span><span class="p">,</span> <span class="n">sampling_rate</span> <span class="o">=</span> <span class="n">torchaudio</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">batch</span><span class="p">[</span><span class="s2">"path"</span><span class="p">])</span>
+        <span class="n">batch</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">]</span> <span class="o">=</span> <span class="n">speech_array</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">batch</span><span class="p">[</span><span class="s2">"sampling_rate"</span><span class="p">]</span> <span class="o">=</span> <span class="n">sampling_rate</span>
+        <span class="k">return</span> <span class="n">batch</span></div>
+
+
+<div class="viewcode-block" id="ASR.resample">
+<a class="viewcode-back" href="../index.html#pythaiasr.ASR.resample">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">resample</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">batch</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">torchaudio</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span><span class="s2">"torchaudio is required for audio resampling. Install it with: pip install torchaudio"</span><span class="p">)</span>
+        <span class="n">resampler</span> <span class="o">=</span> <span class="n">torchaudio</span><span class="o">.</span><span class="n">transforms</span><span class="o">.</span><span class="n">Resample</span><span class="p">(</span><span class="n">batch</span><span class="p">[</span><span class="s1">'sampling_rate'</span><span class="p">],</span> <span class="mi">16_000</span><span class="p">)</span>
+        <span class="n">batch</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">]</span> <span class="o">=</span> <span class="n">resampler</span><span class="p">(</span><span class="n">batch</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">])</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span>
+        <span class="n">batch</span><span class="p">[</span><span class="s2">"sampling_rate"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">16_000</span>
+        <span class="k">return</span> <span class="n">batch</span></div>
+
+
+<div class="viewcode-block" id="ASR.prepare_dataset">
+<a class="viewcode-back" href="../index.html#pythaiasr.ASR.prepare_dataset">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">prepare_dataset</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">batch</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="n">batch</span><span class="p">[</span><span class="s2">"input_values"</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="p">(</span><span class="n">batch</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">],</span> <span class="n">sampling_rate</span><span class="o">=</span><span class="n">batch</span><span class="p">[</span><span class="s2">"sampling_rate"</span><span class="p">])</span><span class="o">.</span><span class="n">input_values</span>
+        <span class="k">return</span> <span class="n">batch</span></div>
+
+    
+    <span class="k">def</span><span class="w"> </span><span class="fm">__call__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">data</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">],</span>
+        <span class="n">sampling_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16_000</span><span class="p">,</span>
+        <span class="n">return_timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        :param Union[str, np.ndarray] data: path of sound file or numpy array of the voice</span>
+<span class="sd">        :param int sampling_rate: The sample rate</span>
+<span class="sd">        :param Optional[Union[bool, str]] return_timestamps: If True, returns a dictionary with</span>
+<span class="sd">            text, chunks, and timestamps. Can also be "word" or "char".</span>
+<span class="sd">        :param Optional[Union[bool, str]] timestamps: Alias for return_timestamps.</span>
+<span class="sd">        :return: Thai text string from ASR or dictionary with timestamps.</span>
+<span class="sd">        :rtype: Union[str, dict]</span>
+<span class="sd">        """</span>
+        <span class="n">use_timestamps</span> <span class="o">=</span> <span class="n">return_timestamps</span> <span class="k">if</span> <span class="n">return_timestamps</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">timestamps</span>
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_typhoon"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sample_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_typhoon_edge"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_nemotron"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_lomasub"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_visai_offline"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_visai_streaming"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
+
+
+        <span class="n">b</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
+            <span class="n">b</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">]</span> <span class="o">=</span> <span class="n">data</span>
+            <span class="n">b</span><span class="p">[</span><span class="s2">"sampling_rate"</span><span class="p">]</span> <span class="o">=</span> <span class="n">sampling_rate</span>
+            <span class="n">_preprocessing</span> <span class="o">=</span> <span class="n">b</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">b</span><span class="p">[</span><span class="s2">"path"</span><span class="p">]</span> <span class="o">=</span> <span class="n">data</span>
+            <span class="n">_preprocessing</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">speech_file_to_array_fn</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+        
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_whisper</span><span class="p">:</span>
+            <span class="c1"># Whisper model processing</span>
+            <span class="k">if</span> <span class="n">b</span><span class="p">[</span><span class="s2">"sampling_rate"</span><span class="p">]</span> <span class="o">!=</span> <span class="mi">16_000</span><span class="p">:</span>
+                <span class="n">speech_tensor</span> <span class="o">=</span> <span class="n">b</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">]</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">b</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">],</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span> <span class="k">else</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">(</span><span class="n">b</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">])</span>
+                <span class="n">resampler</span> <span class="o">=</span> <span class="n">torchaudio</span><span class="o">.</span><span class="n">transforms</span><span class="o">.</span><span class="n">Resample</span><span class="p">(</span><span class="n">b</span><span class="p">[</span><span class="s1">'sampling_rate'</span><span class="p">],</span> <span class="mi">16_000</span><span class="p">)</span>
+                <span class="n">b</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">]</span> <span class="o">=</span> <span class="n">resampler</span><span class="p">(</span><span class="n">speech_tensor</span><span class="p">)</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span>
+                <span class="n">b</span><span class="p">[</span><span class="s2">"sampling_rate"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">16_000</span>
+            
+            <span class="n">input_features</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="p">(</span><span class="n">b</span><span class="p">[</span><span class="s2">"speech"</span><span class="p">],</span> <span class="n">sampling_rate</span><span class="o">=</span><span class="mi">16_000</span><span class="p">,</span> <span class="n">return_tensors</span><span class="o">=</span><span class="s2">"pt"</span><span class="p">)</span><span class="o">.</span><span class="n">input_features</span>
+            <span class="n">input_features</span> <span class="o">=</span> <span class="n">input_features</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+            
+            <span class="k">if</span> <span class="n">use_timestamps</span><span class="p">:</span>
+                <span class="n">predicted_ids</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="n">input_features</span><span class="p">,</span> <span class="n">return_timestamps</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                <span class="n">pred_cpu</span> <span class="o">=</span> <span class="n">predicted_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span> <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">predicted_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"cpu"</span><span class="p">)</span> <span class="k">else</span> <span class="n">predicted_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+                <span class="n">chunks</span> <span class="o">=</span> <span class="p">[]</span>
+                <span class="n">txt</span> <span class="o">=</span> <span class="s2">""</span>
+                <span class="k">try</span><span class="p">:</span>
+                    <span class="n">decoded</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">tokenizer</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span>
+                        <span class="n">pred_cpu</span><span class="p">,</span>
+                        <span class="n">skip_special_tokens</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                        <span class="n">output_offsets</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                    <span class="p">)</span>
+                    <span class="n">txt</span> <span class="o">=</span> <span class="n">decoded</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"text"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                    <span class="n">raw_offsets</span> <span class="o">=</span> <span class="n">decoded</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"offsets"</span><span class="p">,</span> <span class="p">[])</span>
+                    <span class="k">for</span> <span class="n">off</span> <span class="ow">in</span> <span class="n">raw_offsets</span><span class="p">:</span>
+                        <span class="n">ts</span> <span class="o">=</span> <span class="n">off</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"timestamp"</span><span class="p">,</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
+                        <span class="n">c_text</span> <span class="o">=</span> <span class="n">off</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"text"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                        <span class="n">s_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">ts</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="mi">2</span><span class="p">)</span> <span class="k">if</span> <span class="n">ts</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="mf">0.0</span>
+                        <span class="n">e_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">ts</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span> <span class="mi">2</span><span class="p">)</span> <span class="k">if</span> <span class="n">ts</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">s_time</span>
+                        <span class="n">chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                            <span class="s2">"text"</span><span class="p">:</span> <span class="n">c_text</span><span class="p">,</span>
+                            <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">s_time</span><span class="p">,</span> <span class="n">e_time</span><span class="p">),</span>
+                            <span class="s2">"start"</span><span class="p">:</span> <span class="n">s_time</span><span class="p">,</span>
+                            <span class="s2">"end"</span><span class="p">:</span> <span class="n">e_time</span><span class="p">,</span>
+                        <span class="p">})</span>
+                <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+                    <span class="c1"># Fallback decoding with timestamp tokens parsing</span>
+                    <span class="n">raw_text</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">tokenizer</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_cpu</span><span class="p">,</span> <span class="n">skip_special_tokens</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+                    <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">tokenizer</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_cpu</span><span class="p">,</span> <span class="n">skip_special_tokens</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                    <span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+                    <span class="n">matches</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">re</span><span class="o">.</span><span class="n">finditer</span><span class="p">(</span><span class="sa">r</span><span class="s2">"&lt;\|([0-9\.]+)\|&gt;"</span><span class="p">,</span> <span class="n">raw_text</span><span class="p">))</span>
+                    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">matches</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">):</span>
+                        <span class="n">s_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">)),</span> <span class="mi">2</span><span class="p">)</span>
+                        <span class="n">e_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">matches</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">)),</span> <span class="mi">2</span><span class="p">)</span>
+                        <span class="n">seg_text</span> <span class="o">=</span> <span class="n">raw_text</span><span class="p">[</span><span class="n">matches</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">end</span><span class="p">():</span><span class="n">matches</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">start</span><span class="p">()]</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                        <span class="k">if</span> <span class="n">seg_text</span><span class="p">:</span>
+                            <span class="n">chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                                <span class="s2">"text"</span><span class="p">:</span> <span class="n">seg_text</span><span class="p">,</span>
+                                <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">s_time</span><span class="p">,</span> <span class="n">e_time</span><span class="p">),</span>
+                                <span class="s2">"start"</span><span class="p">:</span> <span class="n">s_time</span><span class="p">,</span>
+                                <span class="s2">"end"</span><span class="p">:</span> <span class="n">e_time</span><span class="p">,</span>
+                            <span class="p">})</span>
+                <span class="k">return</span> <span class="p">{</span>
+                    <span class="s2">"text"</span><span class="p">:</span> <span class="n">txt</span><span class="p">,</span>
+                    <span class="s2">"chunks"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
+                    <span class="s2">"timestamps"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
+                <span class="p">}</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">predicted_ids</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="n">input_features</span><span class="p">)</span>
+                <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">batch_decode</span><span class="p">(</span><span class="n">predicted_ids</span><span class="p">,</span> <span class="n">skip_special_tokens</span><span class="o">=</span><span class="kc">True</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+                <span class="k">return</span> <span class="n">txt</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="c1"># Wav2Vec2 model processing</span>
+            <span class="n">a</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prepare_dataset</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
+            <span class="n">input_dict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="s2">"input_values"</span><span class="p">][</span><span class="mi">0</span><span class="p">],</span> <span class="n">return_tensors</span><span class="o">=</span><span class="s2">"pt"</span><span class="p">,</span> <span class="n">padding</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+            <span class="n">logits</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="p">(</span><span class="n">input_dict</span><span class="o">.</span><span class="n">input_values</span><span class="p">)</span><span class="o">.</span><span class="n">logits</span>
+            <span class="n">pred_ids</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">logits</span><span class="p">,</span> <span class="n">dim</span><span class="o">=-</span><span class="mi">1</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+
+            <span class="k">if</span> <span class="n">use_timestamps</span><span class="p">:</span>
+                <span class="n">ratio</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">config</span><span class="p">,</span> <span class="s2">"inputs_to_logits_ratio"</span><span class="p">,</span> <span class="mi">320</span><span class="p">)</span>
+                <span class="n">sr</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"sampling_rate"</span><span class="p">,</span> <span class="mi">16000</span><span class="p">)</span>
+                <span class="n">time_offset</span> <span class="o">=</span> <span class="n">ratio</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">sr</span><span class="p">)</span>
+                <span class="n">chunks</span> <span class="o">=</span> <span class="p">[]</span>
+                <span class="n">offsets</span> <span class="o">=</span> <span class="p">[]</span>
+
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">lm</span><span class="p">:</span>
+                    <span class="k">try</span><span class="p">:</span>
+                        <span class="n">decoded</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span>
+                            <span class="n">logits</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">()[</span><span class="mi">0</span><span class="p">],</span>
+                            <span class="n">output_word_offsets</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                        <span class="p">)</span>
+                        <span class="n">txt</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">decoded</span><span class="p">,</span> <span class="s2">"text"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+                        <span class="n">offsets</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">decoded</span><span class="p">,</span> <span class="s2">"word_offsets"</span><span class="p">,</span> <span class="p">[])</span>
+                    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+                        <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">batch_decode</span><span class="p">(</span><span class="n">logits</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">())</span><span class="o">.</span><span class="n">text</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+                        <span class="n">offsets</span> <span class="o">=</span> <span class="p">[]</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">pred_cpu</span> <span class="o">=</span> <span class="n">pred_ids</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span> <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">pred_ids</span><span class="p">,</span> <span class="s2">"cpu"</span><span class="p">)</span> <span class="k">else</span> <span class="n">pred_ids</span>
+                    <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_cpu</span><span class="p">)</span>
+                    <span class="k">try</span><span class="p">:</span>
+                        <span class="k">if</span> <span class="n">use_timestamps</span> <span class="o">==</span> <span class="s2">"char"</span><span class="p">:</span>
+                            <span class="n">decoded</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_cpu</span><span class="p">,</span> <span class="n">output_char_offsets</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                            <span class="n">offsets</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">decoded</span><span class="p">,</span> <span class="s2">"char_offsets"</span><span class="p">,</span> <span class="p">[])</span>
+                        <span class="k">else</span><span class="p">:</span>
+                            <span class="n">decoded</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_cpu</span><span class="p">,</span> <span class="n">output_word_offsets</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                            <span class="n">offsets</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">decoded</span><span class="p">,</span> <span class="s2">"word_offsets"</span><span class="p">,</span> <span class="p">[])</span>
+                            <span class="k">if</span> <span class="ow">not</span> <span class="n">offsets</span><span class="p">:</span>
+                                <span class="n">decoded_char</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_cpu</span><span class="p">,</span> <span class="n">output_char_offsets</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                                <span class="n">offsets</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">decoded_char</span><span class="p">,</span> <span class="s2">"char_offsets"</span><span class="p">,</span> <span class="p">[])</span>
+                    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+                        <span class="n">offsets</span> <span class="o">=</span> <span class="p">[]</span>
+
+                <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">offsets</span><span class="p">:</span>
+                    <span class="n">c_text</span> <span class="o">=</span> <span class="n">item</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"word"</span><span class="p">)</span> <span class="ow">or</span> <span class="n">item</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"char"</span><span class="p">)</span> <span class="ow">or</span> <span class="s2">""</span>
+                    <span class="n">c_text</span> <span class="o">=</span> <span class="n">c_text</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                    <span class="k">if</span> <span class="ow">not</span> <span class="n">c_text</span><span class="p">:</span>
+                        <span class="k">continue</span>
+                    <span class="n">s_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"start_offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">*</span> <span class="n">time_offset</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                    <span class="n">e_time</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"end_offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">*</span> <span class="n">time_offset</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+                    <span class="n">chunks</span><span class="o">.</span><span class="n">append</span><span class="p">({</span>
+                        <span class="s2">"text"</span><span class="p">:</span> <span class="n">c_text</span><span class="p">,</span>
+                        <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">s_time</span><span class="p">,</span> <span class="n">e_time</span><span class="p">),</span>
+                        <span class="s2">"start"</span><span class="p">:</span> <span class="n">s_time</span><span class="p">,</span>
+                        <span class="s2">"end"</span><span class="p">:</span> <span class="n">e_time</span><span class="p">,</span>
+                    <span class="p">})</span>
+
+                <span class="k">return</span> <span class="p">{</span>
+                    <span class="s2">"text"</span><span class="p">:</span> <span class="n">txt</span><span class="p">,</span>
+                    <span class="s2">"chunks"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
+                    <span class="s2">"timestamps"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
+                <span class="p">}</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="o">==</span> <span class="s2">"airesearch/wav2vec2-large-xlsr-53-th"</span><span class="p">:</span>
+                    <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_ids</span><span class="p">)</span>
+                <span class="k">elif</span> <span class="bp">self</span><span class="o">.</span><span class="n">lm</span><span class="p">:</span>
+                    <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">batch_decode</span><span class="p">(</span><span class="n">logits</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">())</span><span class="o">.</span><span class="n">text</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="n">pred_ids</span><span class="p">)</span>
+                <span class="k">return</span> <span class="n">txt</span></div>
+
+
+<span class="n">_model_name</span> <span class="o">=</span> <span class="s2">"typhoon_asr"</span>
+<span class="n">_model</span> <span class="o">=</span> <span class="kc">None</span>
+
+
+<div class="viewcode-block" id="asr">
+<a class="viewcode-back" href="../index.html#pythaiasr.asr">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">asr</span><span class="p">(</span>
+    <span class="n">data</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">],</span>
+    <span class="n">model</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">_model_name</span><span class="p">,</span>
+    <span class="n">lm</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">device</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">sampling_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16_000</span><span class="p">,</span>
+    <span class="n">return_timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    :param Union[str, np.ndarray] data: path of sound file or numpy array of the voice</span>
+<span class="sd">    :param str model: The ASR model name (default: "typhoon_asr")</span>
+<span class="sd">    :param bool lm: Use language model (for wav2vec2 models with LM)</span>
+<span class="sd">    :param str device: device ("cpu", "cuda", "auto")</span>
+<span class="sd">    :param int sampling_rate: The sample rate</span>
+<span class="sd">    :param Optional[Union[bool, str]] return_timestamps: If True, returns a dictionary with</span>
+<span class="sd">        text, chunks, and timestamps. Can also be "word" or "char".</span>
+<span class="sd">    :param Optional[Union[bool, str]] timestamps: Alias for return_timestamps.</span>
+<span class="sd">    :return: Thai text string from ASR or dictionary with timestamps.</span>
+<span class="sd">    :rtype: Union[str, dict]</span>
+
+<span class="sd">    **Options for model**</span>
+<span class="sd">        * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model</span>
+<span class="sd">        * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models</span>
+<span class="sd">        * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models</span>
+<span class="sd">        * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
+<span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])</span>
+<span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-small-th-combined* - Thai Whisper small model (requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-th-medium-combined* - Thai Whisper medium model (requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-th-large-combined* - Thai Whisper large model (requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-th-medium-timestamp* - Thai Whisper medium model with timestamp support (requires pythaiasr[torch])</span>
+<span class="sd">    """</span>
+    <span class="k">global</span> <span class="n">_model</span><span class="p">,</span> <span class="n">_model_name</span>
+    <span class="k">if</span> <span class="n">model</span> <span class="o">!=</span> <span class="n">_model_name</span> <span class="ow">or</span> <span class="n">_model</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">_model</span> <span class="o">=</span> <span class="n">ASR</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">lm</span><span class="o">=</span><span class="n">lm</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">)</span>
+        <span class="n">_model_name</span> <span class="o">=</span> <span class="n">model</span>
+
+    <span class="k">return</span> <span class="n">_model</span><span class="p">(</span>
+        <span class="n">data</span><span class="o">=</span><span class="n">data</span><span class="p">,</span>
+        <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+        <span class="n">return_timestamps</span><span class="o">=</span><span class="n">return_timestamps</span><span class="p">,</span>
+        <span class="n">timestamps</span><span class="o">=</span><span class="n">timestamps</span><span class="p">,</span>
+    <span class="p">)</span></div>
+
+
+
+<span class="n">_align_engines</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># (model, device) -&gt; align-only VisaiOpenSpeechOffline, separate from asr()'s model</span>
+<span class="n">_align_lock</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_align_precision</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="k">if</span> <span class="s2">"int4"</span> <span class="ow">in</span> <span class="n">model</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">"int4"</span>
+    <span class="k">if</span> <span class="s2">"int8"</span> <span class="ow">in</span> <span class="n">model</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">"int8"</span>
+    <span class="k">return</span> <span class="s2">"fp32"</span>
+
+
+<div class="viewcode-block" id="align">
+<a class="viewcode-back" href="../index.html#pythaiasr.align">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">align</span><span class="p">(</span>
+    <span class="n">data</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">],</span>
+    <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">model</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"visai-openspeech-offline"</span><span class="p">,</span>
+    <span class="n">sampling_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16_000</span><span class="p">,</span>
+    <span class="n">levels</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">,</span> <span class="nb">list</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"word"</span><span class="p">,</span> <span class="s2">"char"</span><span class="p">),</span>
+    <span class="n">punct</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">device</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Forced alignment: given audio and its transcript, find when each word and character is spoken.</span>
+
+<span class="sd">    The transcript is split into the model's tokens, the audio is cut into windows the way the VISAI OpenSpeech</span>
+<span class="sd">    inference server cuts them (up to 30 s each, cut at pauses), and one CTC Viterbi path over all windows places</span>
+<span class="sd">    every token in order. Alignment uses the VISAI OpenSpeech offline model's full encoder and CTC head only (no</span>
+<span class="sd">    attention decoder, no CTC-only encoder; the streaming model is not used), loaded on the first call and kept per</span>
+<span class="sd">    (model, device), separately from `asr`. It needs `pip install pythaiasr[align]` (sentencepiece, protobuf) and</span>
+<span class="sd">    downloads the CTC log-probability graph (`ctc_lp.fp32.onnx`, 65 MB) on first use. Thread-safe.</span>
+
+<span class="sd">    :param Union[str, np.ndarray] data: path of sound file or numpy array of the voice</span>
+<span class="sd">    :param str text: the transcript of the audio</span>
+<span class="sd">    :param str model: a VISAI OpenSpeech offline model name (default: "visai-openspeech-offline"); the precision</span>
+<span class="sd">        (FP32, INT8, INT4) of the name selects the encoder, the CTC head is FP32</span>
+<span class="sd">    :param int sampling_rate: The sample rate of `data` when it is an array</span>
+<span class="sd">    :param levels: any of "word", "char", "token" (tuple / list, or a comma separated string)</span>
+<span class="sd">    :param bool punct: align punctuation and symbols as written (default False: they are returned as</span>
+<span class="sd">        zero-length, unaligned points at the end of the character before them)</span>
+<span class="sd">    :param str device: device ("cpu", "cuda", "auto")</span>
+<span class="sd">    :return: dict with `ok`, `frame_seconds`, `windows`, `score`, `tokens_aligned`, `tokens_unaligned` and, per</span>
+<span class="sd">        level, `words` / `chars` / `tokens` lists (times in seconds from the start of the audio)</span>
+<span class="sd">    :rtype: dict</span>
+<span class="sd">    :raises AlignError: the transcript or audio is empty, the transcript has more tokens than the audio has frames,</span>
+<span class="sd">        has no alignment on this audio, or is too long to align in one pass</span>
+
+<span class="sd">    **Example:**</span>
+<span class="sd">        .. code-block:: python</span>
+
+<span class="sd">            from pythaiasr import align</span>
+
+<span class="sd">            res = align("audio.wav", "สวัสดีครับ ยินดีต้อนรับ")</span>
+<span class="sd">            for w in res["words"]:</span>
+<span class="sd">                print(w["text"], w["start"], w["end"])</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">model</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">VISAI_OFFLINE_MODELS</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"align supports the VISAI OpenSpeech offline models </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">VISAI_OFFLINE_MODELS</span><span class="p">)</span><span class="si">}</span><span class="s2">, not </span><span class="si">{</span><span class="n">model</span><span class="si">!r}</span><span class="s2">"</span>
+        <span class="p">)</span>
+    <span class="c1"># Checks that need no model file run before the engine (spec.json, tokenizer) is built</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.visai_openspeech</span><span class="w"> </span><span class="kn">import</span> <span class="n">_align_levels</span><span class="p">,</span> <span class="n">_prepare_audio</span><span class="p">,</span> <span class="n">_require_align_deps</span>
+
+    <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.visai_align</span><span class="w"> </span><span class="kn">import</span> <span class="n">spoken_view</span>
+
+    <span class="n">levels</span> <span class="o">=</span> <span class="n">_align_levels</span><span class="p">(</span><span class="n">levels</span><span class="p">)</span>
+    <span class="n">_require_align_deps</span><span class="p">()</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">text</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="n">AlignError</span><span class="p">(</span><span class="s2">"the transcript is empty"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">punct</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">spoken_view</span><span class="p">(</span><span class="n">text</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="n">AlignError</span><span class="p">(</span><span class="s2">"nothing to align: the transcript has only punctuation and symbols"</span><span class="p">)</span>
+    <span class="n">audio</span> <span class="o">=</span> <span class="n">_prepare_audio</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span> <span class="n">target_sr</span><span class="o">=</span><span class="mi">16_000</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">audio</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">AlignError</span><span class="p">(</span><span class="s2">"the audio is empty"</span><span class="p">)</span>
+
+    <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+    <span class="n">key</span> <span class="o">=</span> <span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">dev</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">_align_lock</span><span class="p">:</span>  <span class="c1"># one engine per (model, device); the local reference stays valid for this call</span>
+        <span class="n">engine</span> <span class="o">=</span> <span class="n">_align_engines</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">engine</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">engine</span> <span class="o">=</span> <span class="n">VisaiOpenSpeechOffline</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">_align_precision</span><span class="p">(</span><span class="n">model</span><span class="p">),</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"align"</span><span class="p">)</span>
+            <span class="n">_align_engines</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">engine</span>
+
+    <span class="k">return</span> <span class="n">engine</span><span class="o">.</span><span class="n">align</span><span class="p">(</span><span class="n">audio</span><span class="p">,</span> <span class="n">text</span><span class="p">,</span> <span class="n">sampling_rate</span><span class="o">=</span><span class="mi">16_000</span><span class="p">,</span> <span class="n">levels</span><span class="o">=</span><span class="n">levels</span><span class="p">,</span> <span class="n">punct</span><span class="o">=</span><span class="n">punct</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="stream_asr">
+<a class="viewcode-back" href="../index.html#pythaiasr.stream_asr">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">stream_asr</span><span class="p">(</span>
+    <span class="n">model</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">_model_name</span><span class="p">,</span>
+    <span class="n">lm</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">device</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> 
+    <span class="n">chunk_duration</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">sampling_rate</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16_000</span><span class="p">,</span>
+    <span class="n">return_timestamps</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">timestamps</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">bool</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Stream audio from microphone/soundcard and perform real-time ASR.</span>
+<span class="sd">    </span>
+<span class="sd">    :param str model: The ASR model name (default: "typhoon_asr")</span>
+<span class="sd">    :param bool lm: Use language model (for wav2vec2 models with LM)</span>
+<span class="sd">    :param str device: device</span>
+<span class="sd">    :param float chunk_duration: Duration of each audio chunk in seconds (default: 0.48s for Typhoon, 5.0s for others)</span>
+<span class="sd">    :param int sampling_rate: The sample rate (default: 16000)</span>
+<span class="sd">    :param bool return_timestamps: If True, yields dict with text and timestamp tuple for each chunk</span>
+<span class="sd">    :param Optional[bool] timestamps: Alias for return_timestamps</span>
+<span class="sd">    :yield: Thai text transcription (or dict with timestamp) from each audio chunk</span>
+<span class="sd">    </span>
+<span class="sd">    **Options for model**</span>
+<span class="sd">        * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (recommended for streaming)</span>
+<span class="sd">        * *typhoon_nemotron_asr* / *typhoon-nemotron-asr* - Typhoon Nemotron 3.5 Streaming ASR ONNX model</span>
+<span class="sd">        * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models</span>
+<span class="sd">        * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
+<span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])</span>
+<span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-small-th-combined* - Thai Whisper small model (requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-th-medium-combined* - Thai Whisper medium model (requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-th-large-combined* - Thai Whisper large model (requires pythaiasr[torch])</span>
+<span class="sd">        * *biodatlab/whisper-th-medium-timestamp* - Thai Whisper medium model with timestamp support (requires pythaiasr[torch])</span>
+<span class="sd">    </span>
+<span class="sd">    **Example:**</span>
+<span class="sd">        .. code-block:: python</span>
+<span class="sd">        </span>
+<span class="sd">            from pythaiasr import stream_asr</span>
+<span class="sd">            </span>
+<span class="sd">            # Stream audio with Typhoon ASR and print transcriptions</span>
+<span class="sd">            for transcription in stream_asr(model="typhoon_asr"):</span>
+<span class="sd">                print(transcription)</span>
+<span class="sd">                # Press Ctrl+C to stop</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">pyaudio</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span>
+            <span class="s2">"pyaudio is required for audio streaming. "</span>
+            <span class="s2">"Install it with: pip install pyaudio"</span>
+        <span class="p">)</span>
+    
+    <span class="k">global</span> <span class="n">_model</span><span class="p">,</span> <span class="n">_model_name</span>
+    <span class="k">if</span> <span class="n">model</span> <span class="o">!=</span> <span class="n">_model_name</span> <span class="ow">or</span> <span class="n">_model</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">_model</span> <span class="o">=</span> <span class="n">ASR</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">lm</span><span class="o">=</span><span class="n">lm</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">)</span>
+        <span class="n">_model_name</span> <span class="o">=</span> <span class="n">model</span>
+    
+    <span class="k">if</span> <span class="n">chunk_duration</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_visai_streaming"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">0.40</span>
+        <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_nemotron"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">0.56</span>
+        <span class="k">elif</span> <span class="n">_model</span><span class="o">.</span><span class="n">is_typhoon</span><span class="p">:</span>
+            <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">0.48</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">5.0</span>
+
+    <span class="n">use_timestamps</span> <span class="o">=</span> <span class="n">return_timestamps</span> <span class="ow">or</span> <span class="nb">bool</span><span class="p">(</span><span class="n">timestamps</span><span class="p">)</span>
+
+    <span class="c1"># If Typhoon, Nemotron, or VISAI Streaming model, use stateful realtime stream session</span>
+    <span class="n">streamer</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">_model</span><span class="o">.</span><span class="n">is_typhoon</span><span class="p">:</span>
+        <span class="n">streamer</span> <span class="o">=</span> <span class="n">RealtimeStreamASR</span><span class="p">(</span>
+            <span class="n">model</span><span class="o">=</span><span class="n">_model</span><span class="o">.</span><span class="n">model</span><span class="p">,</span>
+            <span class="n">sample_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+            <span class="n">step_sec</span><span class="o">=</span><span class="n">chunk_duration</span><span class="p">,</span>
+        <span class="p">)</span>
+    <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_nemotron"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+        <span class="n">streamer</span> <span class="o">=</span> <span class="n">NemotronStreamASR</span><span class="p">(</span>
+            <span class="n">model</span><span class="o">=</span><span class="n">_model</span><span class="o">.</span><span class="n">model</span><span class="p">,</span>
+            <span class="n">sample_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+            <span class="n">step_sec</span><span class="o">=</span><span class="n">chunk_duration</span><span class="p">,</span>
+        <span class="p">)</span>
+    <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_visai_streaming"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+        <span class="n">streamer</span> <span class="o">=</span> <span class="n">_model</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">create_stream</span><span class="p">()</span>
+
+
+    <span class="c1"># Initialize PyAudio</span>
+    <span class="n">audio</span> <span class="o">=</span> <span class="n">pyaudio</span><span class="o">.</span><span class="n">PyAudio</span><span class="p">()</span>
+    
+    <span class="c1"># Calculate chunk size</span>
+    <span class="n">chunk_size</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sampling_rate</span> <span class="o">*</span> <span class="n">chunk_duration</span><span class="p">)</span>
+    <span class="n">stream_elapsed</span> <span class="o">=</span> <span class="mf">0.0</span>
+    
+    <span class="k">try</span><span class="p">:</span>
+        <span class="c1"># Open stream</span>
+        <span class="n">stream</span> <span class="o">=</span> <span class="n">audio</span><span class="o">.</span><span class="n">open</span><span class="p">(</span>
+            <span class="nb">format</span><span class="o">=</span><span class="n">pyaudio</span><span class="o">.</span><span class="n">paInt16</span><span class="p">,</span>
+            <span class="n">channels</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+            <span class="n">rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+            <span class="nb">input</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="n">frames_per_buffer</span><span class="o">=</span><span class="n">chunk_size</span>
+        <span class="p">)</span>
+        
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Recording audio from microphone... (chunk duration: </span><span class="si">{</span><span class="n">chunk_duration</span><span class="si">}</span><span class="s2">s)"</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"Press Ctrl+C to stop."</span><span class="p">)</span>
+        
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="n">audio_data</span> <span class="o">=</span> <span class="n">stream</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">chunk_size</span><span class="p">,</span> <span class="n">exception_on_overflow</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="n">audio_array</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">frombuffer</span><span class="p">(</span><span class="n">audio_data</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int16</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span> <span class="o">/</span> <span class="mf">32768.0</span>
+            <span class="n">chunk_time_start</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">stream_elapsed</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+            <span class="n">stream_elapsed</span> <span class="o">+=</span> <span class="nb">len</span><span class="p">(</span><span class="n">audio_array</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">sampling_rate</span><span class="p">)</span>
+            <span class="n">chunk_time_end</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">stream_elapsed</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+            
+            <span class="k">if</span> <span class="n">streamer</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">transcription</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">process_chunk</span><span class="p">(</span><span class="n">audio_array</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">transcription</span> <span class="o">=</span> <span class="n">_model</span><span class="p">(</span><span class="n">data</span><span class="o">=</span><span class="n">audio_array</span><span class="p">,</span> <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">)</span>
+            
+            <span class="k">if</span> <span class="n">transcription</span> <span class="ow">and</span> <span class="n">transcription</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+                <span class="k">if</span> <span class="n">use_timestamps</span><span class="p">:</span>
+                    <span class="k">yield</span> <span class="p">{</span>
+                        <span class="s2">"text"</span><span class="p">:</span> <span class="n">transcription</span><span class="p">,</span>
+                        <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="n">chunk_time_start</span><span class="p">,</span> <span class="n">chunk_time_end</span><span class="p">),</span>
+                        <span class="s2">"start"</span><span class="p">:</span> <span class="n">chunk_time_start</span><span class="p">,</span>
+                        <span class="s2">"end"</span><span class="p">:</span> <span class="n">chunk_time_end</span><span class="p">,</span>
+                    <span class="p">}</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="k">yield</span> <span class="n">transcription</span>
+                
+    <span class="k">except</span> <span class="ne">KeyboardInterrupt</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">Stopping audio stream..."</span><span class="p">)</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">streamer</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">trailing</span> <span class="o">=</span> <span class="n">streamer</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">trailing</span> <span class="ow">and</span> <span class="n">trailing</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+                <span class="k">if</span> <span class="n">use_timestamps</span><span class="p">:</span>
+                    <span class="k">yield</span> <span class="p">{</span>
+                        <span class="s2">"text"</span><span class="p">:</span> <span class="n">trailing</span><span class="p">,</span>
+                        <span class="s2">"timestamp"</span><span class="p">:</span> <span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="n">stream_elapsed</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="nb">round</span><span class="p">(</span><span class="n">stream_elapsed</span><span class="p">,</span> <span class="mi">2</span><span class="p">)),</span>
+                        <span class="s2">"start"</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">stream_elapsed</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span>
+                        <span class="s2">"end"</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">stream_elapsed</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span>
+                    <span class="p">}</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="k">yield</span> <span class="n">trailing</span>
+
+        <span class="k">if</span> <span class="s1">'stream'</span> <span class="ow">in</span> <span class="nb">locals</span><span class="p">():</span>
+            <span class="n">stream</span><span class="o">.</span><span class="n">stop_stream</span><span class="p">()</span>
+            <span class="n">stream</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+        <span class="n">audio</span><span class="o">.</span><span class="n">terminate</span><span class="p">()</span></div>
+
+
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="s2">"ASR"</span><span class="p">,</span>
+    <span class="s2">"asr"</span><span class="p">,</span>
+    <span class="s2">"align"</span><span class="p">,</span>
+    <span class="s2">"AlignError"</span><span class="p">,</span>
+    <span class="s2">"stream_asr"</span><span class="p">,</span>
+    <span class="s2">"Diarization"</span><span class="p">,</span>
+    <span class="s2">"NemotronDiarization"</span><span class="p">,</span>
+    <span class="s2">"Nemotron3Diarization"</span><span class="p">,</span>
+    <span class="s2">"diarize"</span><span class="p">,</span>
+    <span class="s2">"asr_diarize"</span><span class="p">,</span>
+    <span class="s2">"merge_same_speaker_segments"</span><span class="p">,</span>
+    <span class="s2">"segments_to_rttm"</span><span class="p">,</span>
+    <span class="s2">"extract_speaker_dict"</span><span class="p">,</span>
+    <span class="s2">"FastConformerRNNT"</span><span class="p">,</span>
+    <span class="s2">"TyphoonASR"</span><span class="p">,</span>
+    <span class="s2">"TyphoonASREdge"</span><span class="p">,</span>
+    <span class="s2">"TyphoonEdgeASR"</span><span class="p">,</span>
+    <span class="s2">"TyphoonASREdgeStreaming"</span><span class="p">,</span>
+    <span class="s2">"TyphoonEdgeStreamingASR"</span><span class="p">,</span>
+    <span class="s2">"VisaiOpenSpeechOffline"</span><span class="p">,</span>
+    <span class="s2">"VisaiOpenSpeechASR"</span><span class="p">,</span>
+    <span class="s2">"VisaiOpenSpeechStreaming"</span><span class="p">,</span>
+    <span class="s2">"VisaiOpenSpeechStreamingASR"</span><span class="p">,</span>
+    <span class="s2">"VisaiStreamingSession"</span><span class="p">,</span>
+    <span class="s2">"RealtimeStreamASR"</span><span class="p">,</span>
+    <span class="s2">"StreamingTranscriber"</span><span class="p">,</span>
+    <span class="s2">"NemotronStreamingASR"</span><span class="p">,</span>
+    <span class="s2">"NemotronASR"</span><span class="p">,</span>
+    <span class="s2">"NemotronStreamASR"</span><span class="p">,</span>
+    <span class="s2">"RealtimeStreamNemotron"</span><span class="p">,</span>
+    <span class="s2">"extract_nemotron_features"</span><span class="p">,</span>
+    <span class="s2">"TyphoonNemotronStreamingASR"</span><span class="p">,</span>
+    <span class="s2">"TyphoonNemotronASR"</span><span class="p">,</span>
+    <span class="s2">"TyphoonNemotronStreamASR"</span><span class="p">,</span>
+    <span class="s2">"RealtimeStreamTyphoonNemotron"</span><span class="p">,</span>
+    <span class="s2">"extract_typhoon_nemotron_features"</span><span class="p">,</span>
+    <span class="s2">"LomasubWhisperASR"</span><span class="p">,</span>
+    <span class="s2">"LomasubASR"</span><span class="p">,</span>
+    <span class="s2">"WhisperBPETokenizer"</span><span class="p">,</span>
+    <span class="s2">"extract_whisper_features"</span><span class="p">,</span>
+    <span class="s2">"stream_from_mic"</span><span class="p">,</span>
+    <span class="s2">"stream_from_file"</span><span class="p">,</span>
+    <span class="s2">"list_audio_devices"</span><span class="p">,</span>
+    <span class="s2">"extract_features"</span><span class="p">,</span>
+    <span class="s2">"load_audio"</span><span class="p">,</span>
+    <span class="s2">"get_pythaiasr_path"</span><span class="p">,</span>
+    <span class="s2">"get_typhoon_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_diarization_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_nemotron_diarization_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_nemotron_asr_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_typhoon_nemotron_asr_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_lomasub_asr_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_typhoon_edge_asr_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_typhoon_edge_streaming_asr_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_visai_openspeech_offline_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_visai_openspeech_streaming_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_visai_openspeech_align_model_files"</span><span class="p">,</span>
+    <span class="s2">"download_file"</span><span class="p">,</span>
+<span class="p">]</span>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021-2026, PyThaiASR (Apache Software License 2.0).</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
