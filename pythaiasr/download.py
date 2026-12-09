@@ -249,6 +249,40 @@ DEFAULT_VISAI_STREAMING_URLS_INT8 = _build_visai_streaming_urls(_VISAI_STREAMING
 DEFAULT_VISAI_STREAMING_URLS_INT4 = _build_visai_streaming_urls(_VISAI_STREAMING_QUANT_BASE, "int4")
 DEFAULT_VISAI_STREAMING_URLS = DEFAULT_VISAI_STREAMING_URLS_FP32
 
+# ==============================================================================
+# Paxa PoopeyASR 50M ONNX Models (FP32, INT8, INT4)
+# ==============================================================================
+
+_PAXA_POOPEYASR_BASE = "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx/resolve/main"
+
+
+def _build_paxa_poopeyasr_urls(base_url: str, precision: str) -> Dict[str, str]:
+    return {
+        "front": f"{base_url}/front.fp32.onnx",
+        "pos": f"{base_url}/pos.fp32.onnx",
+        "cut": f"{base_url}/cut.fp32.onnx",
+        "frame_encoder": f"{base_url}/frame_encoder.{precision}.onnx",
+        "syllable_reader": f"{base_url}/syllable_reader.{precision}.onnx",
+        "config": f"{base_url}/config.json",
+    }
+
+
+def _build_paxa_poopeyasr_filenames(precision: str) -> Dict[str, str]:
+    return {
+        "front": "front.fp32.onnx",
+        "pos": "pos.fp32.onnx",
+        "cut": "cut.fp32.onnx",
+        "frame_encoder": f"frame_encoder.{precision}.onnx",
+        "syllable_reader": f"syllable_reader.{precision}.onnx",
+        "config": "config.json",
+    }
+
+
+DEFAULT_PAXA_POOPEYASR_URLS_FP32 = _build_paxa_poopeyasr_urls(_PAXA_POOPEYASR_BASE, "fp32")
+DEFAULT_PAXA_POOPEYASR_URLS_INT8 = _build_paxa_poopeyasr_urls(_PAXA_POOPEYASR_BASE, "int8")
+DEFAULT_PAXA_POOPEYASR_URLS_INT4 = _build_paxa_poopeyasr_urls(_PAXA_POOPEYASR_BASE, "int4")
+DEFAULT_PAXA_POOPEYASR_URLS = DEFAULT_PAXA_POOPEYASR_URLS_FP32
+
 
 
 
@@ -1451,3 +1485,39 @@ def _ensure_ctc_lp(dest: str, url: Optional[str], candidates) -> str:
             "it was not installed"
         )
     raise RuntimeError(f"{dest}: no copy of the pinned CTC head (SHA-256 {VISAI_CTC_LP_SHA256}) is available")
+
+
+def get_paxa_poopeyasr_model_files(
+    precision: str = "fp32",
+    model_dir: Optional[str] = None,
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure Paxa PoopeyASR 50M ONNX model files exist locally and return their paths.
+
+    :param str precision: "fp32", "int8", or "int4"
+    :param Optional[str] model_dir: Directory to store/load model files
+    :param Optional[Dict[str, str]] urls: Optional override for download URLs
+    :return: Dictionary mapping component keys to local file paths
+    """
+    prec = precision.lower()
+    if prec not in ("fp32", "int8", "int4"):
+        raise ValueError(f"Unsupported precision {precision!r}; expected 'fp32', 'int8', or 'int4'")
+
+    if model_dir is None:
+        model_dir = os.path.join(get_pythaiasr_path(), "paxa-poopeyasr-50m-onnx")
+    os.makedirs(model_dir, exist_ok=True)
+
+    if urls is None:
+        if prec == "int4":
+            urls = DEFAULT_PAXA_POOPEYASR_URLS_INT4
+        elif prec == "int8":
+            urls = DEFAULT_PAXA_POOPEYASR_URLS_INT8
+        else:
+            urls = DEFAULT_PAXA_POOPEYASR_URLS_FP32
+
+    filenames = _build_paxa_poopeyasr_filenames(prec)
+    paths = {key: os.path.join(model_dir, fname) for key, fname in filenames.items()}
+    for key, dest in paths.items():
+        if not os.path.exists(dest) and key in urls:
+            download_file(urls[key], dest)
+    return paths

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from __future__ import annotations
 import os
 import sys
 import logging
@@ -36,6 +37,7 @@ from pythaiasr.download import (
     get_visai_openspeech_offline_model_files,
     get_visai_openspeech_streaming_model_files,
     get_visai_openspeech_align_model_files,
+    get_paxa_poopeyasr_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -80,6 +82,12 @@ from pythaiasr.visai_openspeech import (
     VisaiStreamingSession,
 )
 from pythaiasr.visai_align import AlignError
+from pythaiasr.paxa_poopeyasr import (
+    PaxaPoopeyASR,
+    PaxaPoopeyASR50M,
+    PoopeyASR,
+    PaxaPoopeyStream,
+)
 from pythaiasr.diarization import (
     Diarization,
     NemotronDiarization,
@@ -132,6 +140,9 @@ class ASR:
             * *typhoon_asr_edge_streaming* / *typhoon-asr-edge-streaming* (INT8) / *typhoon_asr_edge_streaming_int4* (INT4) / *typhoon_asr_edge_streaming_fp32* / *pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx* (FP32) - Typhoon ASR Edge Streaming FastConformer TDT+CTC ONNX models
             * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models
             * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
+            * *visai_openspeech_offline* (FP32/INT8/INT4, decoder or `*_ctc*`) - VISAI OpenSpeech Offline Flash Preview ONNX models
+            * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models
+            * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline & streaming with syllable timestamps)
             * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])
@@ -226,6 +237,21 @@ class ASR:
             "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx",
             "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8",
             "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4",
+            "paxa_poopeyasr",
+            "paxa-poopeyasr",
+            "poopeyasr",
+            "paxa_poopeyasr_50m",
+            "paxa-poopeyasr-50m",
+            "paxa_poopeyasr_fp32",
+            "paxa-poopeyasr-fp32",
+            "paxa_poopeyasr_int8",
+            "paxa-poopeyasr-int8",
+            "paxa_poopeyasr_int4",
+            "paxa-poopeyasr-int4",
+            "paxalabs/paxa-poopeyasr-50m",
+            "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
+            "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int8",
+            "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int4",
         ]
         self.whisper_models = [
             "biodatlab/whisper-small-th-combined",
@@ -303,6 +329,23 @@ class ASR:
             "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8",
             "pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4",
         ]
+        self.paxa_poopeyasr_models = [
+            "paxa_poopeyasr",
+            "paxa-poopeyasr",
+            "poopeyasr",
+            "paxa_poopeyasr_50m",
+            "paxa-poopeyasr-50m",
+            "paxa_poopeyasr_fp32",
+            "paxa-poopeyasr-fp32",
+            "paxa_poopeyasr_int8",
+            "paxa-poopeyasr-int8",
+            "paxa_poopeyasr_int4",
+            "paxa-poopeyasr-int4",
+            "paxalabs/paxa-poopeyasr-50m",
+            "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
+            "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int8",
+            "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int4",
+        ]
         assert self.model_name in self.support_model, f"Model {self.model_name} is not in supported models: {self.support_model}"
         self.lm = lm
 
@@ -310,6 +353,7 @@ class ASR:
         self.is_typhoon_edge = self.model_name in self.typhoon_edge_models
         self.is_visai_offline = self.model_name in self.visai_offline_models
         self.is_visai_streaming = self.model_name in self.visai_streaming_models
+        self.is_paxa_poopeyasr = self.model_name in self.paxa_poopeyasr_models
         self.is_nemotron = self.model_name in self.nemotron_models
         self.is_lomasub = self.model_name in self.lomasub_models
         self.is_whisper = self.model_name in self.whisper_models
@@ -376,6 +420,18 @@ class ASR:
             else:
                 prec = "fp32"
             self.model = VisaiOpenSpeechStreaming(device=dev, precision=prec)
+            self.device = dev
+            return
+
+        if self.is_paxa_poopeyasr:
+            dev = device if device is not None else "auto"
+            if "int4" in self.model_name:
+                prec = "int4"
+            elif "int8" in self.model_name:
+                prec = "int8"
+            else:
+                prec = "fp32"
+            self.model = PaxaPoopeyASR(device=dev, precision=prec)
             self.device = dev
             return
 
@@ -470,6 +526,13 @@ class ASR:
             )
 
         if getattr(self, "is_visai_offline", False) or getattr(self, "is_visai_streaming", False):
+            return self.model.transcribe(
+                data,
+                sampling_rate=sampling_rate,
+                return_timestamps=use_timestamps,
+            )
+
+        if getattr(self, "is_paxa_poopeyasr", False):
             return self.model.transcribe(
                 data,
                 sampling_rate=sampling_rate,
@@ -646,6 +709,9 @@ def asr(
         * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model
         * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models
         * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
+        * *visai_openspeech_offline* (FP32/INT8/INT4, decoder or `*_ctc*`) - VISAI OpenSpeech Offline Flash Preview ONNX models
+        * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models
+        * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline & streaming with syllable timestamps)
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -777,6 +843,8 @@ def stream_asr(
         * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (recommended for streaming)
         * *typhoon_nemotron_asr* / *typhoon-nemotron-asr* - Typhoon Nemotron 3.5 Streaming ASR ONNX model
         * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
+        * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models
+        * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, 0.64s chunk streaming)
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -811,6 +879,8 @@ def stream_asr(
     if chunk_duration is None:
         if getattr(_model, "is_visai_streaming", False):
             chunk_duration = 0.40
+        elif getattr(_model, "is_paxa_poopeyasr", False):
+            chunk_duration = 0.64
         elif getattr(_model, "is_nemotron", False):
             chunk_duration = 0.56
         elif _model.is_typhoon:
@@ -836,6 +906,8 @@ def stream_asr(
         )
     elif getattr(_model, "is_visai_streaming", False):
         streamer = _model.model.create_stream()
+    elif getattr(_model, "is_paxa_poopeyasr", False):
+        streamer = _model.model.stream()
 
 
     # Initialize PyAudio
@@ -928,6 +1000,10 @@ __all__ = [
     "VisaiOpenSpeechStreaming",
     "VisaiOpenSpeechStreamingASR",
     "VisaiStreamingSession",
+    "PaxaPoopeyASR",
+    "PaxaPoopeyASR50M",
+    "PoopeyASR",
+    "PaxaPoopeyStream",
     "RealtimeStreamASR",
     "StreamingTranscriber",
     "NemotronStreamingASR",
@@ -961,6 +1037,7 @@ __all__ = [
     "get_visai_openspeech_offline_model_files",
     "get_visai_openspeech_streaming_model_files",
     "get_visai_openspeech_align_model_files",
+    "get_paxa_poopeyasr_model_files",
     "download_file",
 ]
 

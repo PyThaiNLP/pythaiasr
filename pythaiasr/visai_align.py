@@ -23,7 +23,10 @@ import bisect
 import re
 import unicodedata
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 _BYTE = re.compile(r"^<0x([0-9A-Fa-f]{2})>$")
 LEVELS = ("word", "char", "token")
@@ -216,6 +219,8 @@ def viterbi(lp: np.ndarray, rows) -> tuple[np.ndarray, np.ndarray, bool]:
     """CTC Viterbi forced alignment, the same path and tie breaks as the inference server's ctc_align_np, without
     its (T, S) float emission table: emissions are gathered per frame, so memory is the int8 back-pointer table only
     (T x S bytes, S = 2U + 1). Returns (first, last) frame of each token and ok."""
+    if np is None:
+        raise ImportError("numpy is required for viterbi alignment. Install it with: pip install numpy")
     lp = np.asarray(lp, np.float32)
     T = lp.shape[0]
     tgt = np.asarray(rows, np.int64)

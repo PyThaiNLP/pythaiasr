@@ -48,7 +48,27 @@ ONNX-based Thai ASR models from Typhoon, including FastConformer RNNT, Edge, and
 VISAI OpenSpeech
 ----------------
 
-ONNX-based offline and streaming Thai ASR models from VISAI OpenSpeech.
+ONNX-based offline and streaming Thai ASR models from `VISAI-AI <https://huggingface.co/VISAI-AI>`_
+(ONNX exports hosted at ``pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx`` and
+``pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx``).
+
+- **Offline**: ``visai_openspeech_offline`` (FP32), ``visai_openspeech_offline_int8`` (INT8),
+  ``visai_openspeech_offline_int4`` (INT4), plus fast CTC-only variants (``visai_openspeech_offline_ctc*``).
+- **Streaming**: ``visai_openspeech_streaming`` (FP32), ``visai_openspeech_streaming_int8`` (INT8),
+  ``visai_openspeech_streaming_int4`` (INT4).
+
+.. code-block:: python
+
+    from pythaiasr import asr
+
+    # Offline (decoder mode)
+    print(asr("sample.wav", model="visai_openspeech_offline_int8"))
+
+    # Offline (fast CTC-only mode)
+    print(asr("sample.wav", model="visai_openspeech_offline_ctc_int4"))
+
+    # Streaming
+    print(asr("sample.wav", model="visai_openspeech_streaming_int8"))
 
 .. autoclass:: VisaiOpenSpeechOffline
    :members:
@@ -57,6 +77,40 @@ ONNX-based offline and streaming Thai ASR models from VISAI OpenSpeech.
    :members:
 
 .. autoclass:: VisaiStreamingSession
+   :members:
+
+Paxa PoopeyASR 50M
+------------------
+
+ONNX-based syllable-rate ASR model exported from
+`paxalabs/paxa-poopeyasr-50m <https://huggingface.co/paxalabs/paxa-poopeyasr-50m>`_
+(`GitHub <https://github.com/paxalabs/paxa-poopeyasr>`_, Apache-2.0; ONNX weights hosted at
+``pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx``). Supports Thai, English, Thai-English
+code-switching, and Isan, with both whole-clip (offline) and live streaming inference plus
+syllable-level timestamps.
+
+- **FP32** (~193 MB): ``paxa_poopeyasr`` / ``paxa_poopeyasr_fp32``
+- **INT8** (~55 MB): ``paxa_poopeyasr_int8``
+- **INT4** (~39 MB): ``paxa_poopeyasr_int4``
+
+.. code-block:: python
+
+    from pythaiasr import asr, PaxaPoopeyASR
+
+    # Offline transcription with syllable timestamps
+    res = asr("sample.wav", model="paxa_poopeyasr_int8", return_timestamps=True)
+    print(res["text"])
+    for s in res["syllables"]:
+        print(s["start"], s["end"], s["text"])
+
+    # Streaming transcription
+    eng = PaxaPoopeyASR(precision="int4")
+    print(eng.transcribe("sample.wav", stream=True))
+
+.. autoclass:: PaxaPoopeyASR
+   :members:
+
+.. autoclass:: PaxaPoopeyStream
    :members:
 
 Forced alignment
@@ -166,6 +220,8 @@ Model Download & Cache Utilities
 .. autofunction:: get_visai_openspeech_streaming_model_files
 
 .. autofunction:: get_visai_openspeech_align_model_files
+
+.. autofunction:: get_paxa_poopeyasr_model_files
 
 .. autofunction:: get_lomasub_asr_model_files
 

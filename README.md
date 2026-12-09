@@ -97,6 +97,12 @@ print(asr(file, model="visai_openspeech_streaming_int8"))
 # print(asr(file, model="visai_openspeech_streaming_fp32"))
 # print(asr(file, model="pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx"))
 
+# Use Paxa PoopeyASR 50M (FP32, INT8, or INT4 ONNX; Thai/English/Isan, syllable timestamps & streaming)
+print(asr(file, model="paxa_poopeyasr"))
+# print(asr(file, model="paxa_poopeyasr_int8"))
+# print(asr(file, model="paxa_poopeyasr_int4"))
+# print(asr(file, model="pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx"))
+
 # With timestamps (returns dictionary with 'text', 'chunks', and 'timestamps')
 result = asr(file, return_timestamps=True)
 print(result["text"])
@@ -325,7 +331,7 @@ stream_asr(
 - model: The ASR model (default: `typhoon_asr`)
 - lm: Use language model (for wav2vec2 models with LM)
 - device: device for running model
-- chunk_duration: Duration of each audio chunk in seconds (default: 0.48s for Typhoon, 5.0s for others)
+- chunk_duration: Duration of each audio chunk in seconds (default: 0.48s for Typhoon, 0.40s for VISAI Streaming, 0.56s for Nemotron, 0.64s for Paxa PoopeyASR, 5.0s for others)
 - sampling_rate: The sample rate (default: 16000)
 - return_timestamps: Yield dictionary with text and chunk timestamps (`True` or `False`)
 - timestamps: Alias for `return_timestamps`
@@ -333,10 +339,15 @@ stream_asr(
 
 **Options for model**
 - *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (offline & realtime)
+- *typhoon_asr_edge* / *typhoon_asr_edge_int8* / *typhoon_asr_edge_fp32* - Typhoon ASR Edge FastConformer TDT+CTC ONNX models
+- *typhoon_asr_edge_streaming* / *typhoon_asr_edge_streaming_int8* / *typhoon_asr_edge_streaming_int4* / *typhoon_asr_edge_streaming_fp32* - Typhoon ASR Edge Streaming ONNX models
 - *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* - Typhoon Nemotron 3.5 Streaming ASR INT4 ONNX model
 - *typhoon_nemotron_asr_fp32* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* - Typhoon Nemotron 3.5 Streaming ASR FP32 ONNX model
 - *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* - Lomasub Open distilled Whisper INT4 ONNX model
 - *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* - Lomasub Open distilled Whisper FP32 ONNX model
+- *visai_openspeech* / *visai_openspeech_offline* / *visai_openspeech_offline_fp32* / *visai_openspeech_offline_int8* / *visai_openspeech_offline_int4* (and `*_ctc*` variants) - VISAI OpenSpeech Offline Flash Preview ONNX models (decoder or CTC mode; also supports forced alignment via `align()`)
+- *visai_openspeech_streaming* / *visai_openspeech_streaming_fp32* / *visai_openspeech_streaming_int8* / *visai_openspeech_streaming_int4* - VISAI OpenSpeech Streaming Flash Preview ONNX models
+- *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* / *paxalabs/paxa-poopeyasr-50m* - Paxa PoopeyASR 50M ONNX models (Thai, English, Thai-English code-switching, Isan; offline & live streaming with syllable-level timestamps)
 - *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
 - *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (requires pythaiasr[torch])
 - *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (requires pythaiasr[torch])
@@ -352,6 +363,9 @@ You can read about models from the list:
 - [*wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* - Typhoon Nemotron 3.5 Streaming ASR FP32 ONNX model](https://huggingface.co/wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx)
 - [*pythainlp/pythaiasr-lomasub-open-onnx-int4* - Lomasub Open distilled Whisper INT4 ONNX model](https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx-int4)
 - [*pythainlp/pythaiasr-lomasub-open-onnx* - Lomasub Open distilled Whisper FP32 ONNX model](https://huggingface.co/pythainlp/pythaiasr-lomasub-open-onnx)
+- [*pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx* (upstream: *VISAI-AI/visai-openspeech-offline-flash-preview*) - VISAI OpenSpeech Offline ONNX (FP32, INT8, INT4)](https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx)
+- [*pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx* (upstream: *VISAI-AI/visai-openspeech-streaming-flash-preview*) - VISAI OpenSpeech Streaming ONNX (FP32, INT8, INT4)](https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx)
+- [*pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx* (upstream: *paxalabs/paxa-poopeyasr-50m*, [GitHub](https://github.com/paxalabs/paxa-poopeyasr)) - Paxa PoopeyASR 50M ONNX (FP32, INT8, INT4)](https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx)
 - [*airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model](https://medium.com/airesearch-in-th/airesearch-in-th-3c1019a99cd)
 - [*annaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model](https://huggingface.co/wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm) 
 - [*wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model](https://huggingface.co/wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut)

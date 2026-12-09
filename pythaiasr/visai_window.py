@@ -10,7 +10,12 @@ there is no such run. A last window shorter than 4 s is merged into the previous
 else the two are re-cut at the quietest point near their middle."""
 from __future__ import annotations
 
-import numpy as np
+from __future__ import annotations
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 SR = 16000
 
