@@ -1,0 +1,490 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pythaiasr.visai_align &mdash; PyThaiASR v2.6.0 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=558d240b"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            PyThaiASR
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <!-- Local TOC -->
+              <div class="local-toc"></div>
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">PyThaiASR</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+          <li class="breadcrumb-item"><a href="../pythaiasr.html">pythaiasr</a></li>
+      <li class="breadcrumb-item active">pythaiasr.visai_align</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for pythaiasr.visai_align</h1><div class="highlight"><pre>
+<span></span><span class="c1"># -*- coding: utf-8 -*-</span>
+<span class="c1"># Forced alignment for VISAI OpenSpeech, ported from the VISAI OpenSpeech inference server</span>
+<span class="c1"># (https://github.com/visai-ai/visai-openspeech-inference-server, speech_server/align.py),</span>
+<span class="c1"># licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).</span>
+<span class="c1"># The algorithm and its behaviour are unchanged; only the imports, the module references in docstrings and the</span>
+<span class="c1"># error messages were adapted for PyThaiASR.</span>
+<span class="sd">"""Forced alignment of a given transcript to audio with the model's CTC head.</span>
+
+<span class="sd">The transcript is tokenized with the model's own SentencePiece tokenizer (the whole text at once), and every token</span>
+<span class="sd">is mapped back to the characters of the original text it covers. The CTC log-probabilities of the audio (computed by the engine) and the</span>
+<span class="sd">token rows go through a Viterbi forced alignment (viterbi below); each token gets the frames it occupies.</span>
+
+<span class="sd">Character times are interpolated: the CTC head emits sub-word tokens (several characters each), so inside a token</span>
+<span class="sd">the characters share its time span evenly. Combining marks (Thai vowel and tone marks above or below, Unicode</span>
+<span class="sd">category M) take the time of the character they sit on. With 80 ms frames, character times are good to about one</span>
+<span class="sd">frame; they are meant for highlighting, cutting and search, not for phonetics.</span>
+
+<span class="sd">Pure functions only (no ONNX): VisaiOpenSpeechOffline.align (visai_openspeech.py) supplies the log-probabilities.</span>
+<span class="sd">"""</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">bisect</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">unicodedata</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+    <span class="n">np</span> <span class="o">=</span> <span class="kc">None</span>
+
+<span class="n">_BYTE</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">"^&lt;0x([0-9A-Fa-f]</span><span class="si">{2}</span><span class="s2">)&gt;$"</span><span class="p">)</span>
+<span class="n">LEVELS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"word"</span><span class="p">,</span> <span class="s2">"char"</span><span class="p">,</span> <span class="s2">"token"</span><span class="p">)</span>
+<span class="n">CHAR_S</span> <span class="o">=</span> <span class="mf">0.1</span>          <span class="c1"># how long one written character may stretch a token past its CTC spike (s)</span>
+
+
+<div class="viewcode-block" id="AlignError">
+<a class="viewcode-back" href="../../index.html#pythaiasr.AlignError">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">AlignError</span><span class="p">(</span><span class="ne">ValueError</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The transcript cannot be aligned to this audio (empty, impossible for its length, or too long)."""</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_is_text_char</span><span class="p">(</span><span class="n">c</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""A character the CTC head is trained to emit a token for: a letter, a number or a combining mark. Punctuation,</span>
+<span class="sd">    symbols and whitespace are aligned only when `punct` is kept."""</span>
+    <span class="k">return</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">c</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"L"</span><span class="p">,</span> <span class="s2">"N"</span><span class="p">,</span> <span class="s2">"M"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_word_spans</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Whitespace-separated chunks of the original text as [start, end) character offsets."""</span>
+    <span class="k">return</span> <span class="p">[(</span><span class="n">m</span><span class="o">.</span><span class="n">start</span><span class="p">(),</span> <span class="n">m</span><span class="o">.</span><span class="n">end</span><span class="p">())</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">re</span><span class="o">.</span><span class="n">finditer</span><span class="p">(</span><span class="sa">r</span><span class="s2">"\S+"</span><span class="p">,</span> <span class="n">text</span><span class="p">)]</span>
+
+
+<span class="n">_KEEP_INSIDE_WORD</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"'"</span><span class="p">,</span> <span class="s2">"</span><span class="se">\u2019</span><span class="s2">"</span><span class="p">,</span> <span class="s2">"-"</span><span class="p">}</span>   <span class="c1"># apostrophes and hyphens between letters are part of the word</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">spoken_view</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""The transcript without punctuation and symbols (what the model writes when it transcribes speech), and the</span>
+<span class="sd">    index in `text` of each character kept. Apostrophes and hyphens between two letters stay ("don't", "e-mail").</span>
+<span class="sd">    Used when punctuation is not aligned, so a piece that fuses a letter with punctuation (an abbreviation such as</span>
+<span class="sd">    "ม.") never puts the punctuation into the alignment target."""</span>
+    <span class="n">keep</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">c</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">text</span><span class="p">):</span>
+        <span class="n">cat</span> <span class="o">=</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">c</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">cat</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"P"</span><span class="p">,</span> <span class="s2">"S"</span><span class="p">):</span>
+            <span class="n">keep</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="p">(</span><span class="n">c</span> <span class="ow">in</span> <span class="n">_KEEP_INSIDE_WORD</span> <span class="ow">and</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">text</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"L"</span>
+              <span class="ow">and</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">text</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"L"</span><span class="p">):</span>
+            <span class="n">keep</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+    <span class="k">return</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">text</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">keep</span><span class="p">),</span> <span class="n">keep</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">from_view</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">view_map</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span> <span class="n">chars</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">toks</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Map alignment results on a spoken_view back to the original text: character indices and token spans move to</span>
+<span class="sd">    their original offsets, and each dropped punctuation / symbol character is added unaligned, as a zero-length</span>
+<span class="sd">    point at the end of the aligned character before it (or the start of the one after, at the beginning)."""</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">view_map</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">toks</span><span class="p">:</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">],</span> <span class="n">t</span><span class="p">[</span><span class="s2">"char_end"</span><span class="p">]</span>
+        <span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">]</span> <span class="o">=</span> <span class="n">view_map</span><span class="p">[</span><span class="n">a</span><span class="p">]</span> <span class="k">if</span> <span class="n">a</span> <span class="o">&lt;</span> <span class="n">n</span> <span class="k">else</span> <span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+        <span class="n">t</span><span class="p">[</span><span class="s2">"char_end"</span><span class="p">]</span> <span class="o">=</span> <span class="n">view_map</span><span class="p">[</span><span class="n">b</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="mi">1</span> <span class="k">if</span> <span class="n">b</span> <span class="o">&gt;</span> <span class="n">a</span> <span class="k">else</span> <span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">]</span>
+    <span class="n">out</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">if</span> <span class="n">chars</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>                           <span class="c1"># token level only: spans remapped, no characters wanted</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">chars</span><span class="p">:</span>
+        <span class="n">c</span><span class="p">[</span><span class="s2">"index"</span><span class="p">]</span> <span class="o">=</span> <span class="n">view_map</span><span class="p">[</span><span class="n">c</span><span class="p">[</span><span class="s2">"index"</span><span class="p">]]</span>
+        <span class="n">out</span><span class="p">[</span><span class="n">c</span><span class="p">[</span><span class="s2">"index"</span><span class="p">]]</span> <span class="o">=</span> <span class="n">c</span>
+    <span class="n">kept</span><span class="p">,</span> <span class="n">k</span><span class="p">,</span> <span class="n">prev_end</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">view_map</span><span class="p">),</span> <span class="mi">0</span><span class="p">,</span> <span class="kc">None</span>   <span class="c1"># one pass: k walks the aligned characters in text order</span>
+    <span class="n">order</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">out</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">ch</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">text</span><span class="p">):</span>
+        <span class="k">while</span> <span class="n">k</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">order</span><span class="p">)</span> <span class="ow">and</span> <span class="n">order</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">&lt;</span> <span class="n">i</span><span class="p">:</span>
+            <span class="n">prev_end</span> <span class="o">=</span> <span class="n">out</span><span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">k</span><span class="p">]][</span><span class="s2">"end"</span><span class="p">]</span>
+            <span class="n">k</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="k">if</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">kept</span> <span class="ow">or</span> <span class="n">ch</span><span class="o">.</span><span class="n">isspace</span><span class="p">():</span>
+            <span class="k">continue</span>
+        <span class="n">at</span> <span class="o">=</span> <span class="n">prev_end</span> <span class="k">if</span> <span class="n">prev_end</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="n">order</span><span class="p">[</span><span class="n">k</span><span class="p">]][</span><span class="s2">"start"</span><span class="p">]</span> <span class="k">if</span> <span class="n">k</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">order</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="n">out</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"char"</span><span class="p">:</span> <span class="n">ch</span><span class="p">,</span> <span class="s2">"index"</span><span class="p">:</span> <span class="n">i</span><span class="p">,</span> <span class="s2">"start"</span><span class="p">:</span> <span class="n">at</span><span class="p">,</span> <span class="s2">"end"</span><span class="p">:</span> <span class="n">at</span><span class="p">,</span> <span class="s2">"aligned"</span><span class="p">:</span> <span class="kc">False</span><span class="p">}</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">out</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">out</span><span class="p">)]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_tokenize_proto</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Map a whole-text SentencePiece proto's UTF-8 byte offsets back to Python character offsets. This is the</span>
+<span class="sd">    normalization-safe fallback. SentencePiece gives the last byte piece of a fallback character its full surface;</span>
+<span class="sd">    all byte pieces in that run are assigned the same character span."""</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">proto</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">return_type</span><span class="o">=</span><span class="s2">"proto"</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>                       <span class="c1"># sentencepiece's proto output needs the protobuf package</span>
+        <span class="k">raise</span> <span class="n">AlignError</span><span class="p">(</span><span class="s2">"this transcript has characters that cannot be mapped back to the text (install the "</span>
+                         <span class="s2">"protobuf package, or remove or replace unusual characters)"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+    <span class="n">byte_offsets</span> <span class="o">=</span> <span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">text</span><span class="p">:</span>
+        <span class="n">byte_offsets</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">byte_offsets</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">c</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">)))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">char_offset</span><span class="p">(</span><span class="n">n</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]:</span>
+        <span class="n">i</span> <span class="o">=</span> <span class="n">bisect</span><span class="o">.</span><span class="n">bisect_left</span><span class="p">(</span><span class="n">byte_offsets</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">n</span><span class="p">))</span>
+        <span class="k">return</span> <span class="nb">min</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">)),</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">byte_offsets</span><span class="p">)</span> <span class="ow">and</span> <span class="n">byte_offsets</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">==</span> <span class="n">n</span>
+
+    <span class="n">out</span><span class="p">,</span> <span class="n">pending</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">flush_bytes</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">pending</span><span class="p">:</span>
+            <span class="k">return</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">exact_a</span> <span class="o">=</span> <span class="n">char_offset</span><span class="p">(</span><span class="n">pending</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">b</span><span class="p">,</span> <span class="n">exact_b</span> <span class="o">=</span> <span class="n">char_offset</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">p</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">pending</span><span class="p">))</span>
+        <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">pending</span><span class="p">:</span>
+            <span class="n">t</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">i</span><span class="p">,</span> <span class="s2">"char_start"</span><span class="p">:</span> <span class="n">a</span><span class="p">,</span> <span class="s2">"char_end"</span><span class="p">:</span> <span class="n">b</span><span class="p">}</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">exact_a</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">exact_b</span> <span class="ow">or</span> <span class="n">b</span> <span class="o">&lt;=</span> <span class="n">a</span><span class="p">:</span>
+                <span class="n">t</span><span class="p">[</span><span class="s2">"approx"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+        <span class="n">pending</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>
+
+    <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">proto</span><span class="o">.</span><span class="n">pieces</span><span class="p">:</span>
+        <span class="n">i</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">id</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">sp</span><span class="o">.</span><span class="n">is_byte</span><span class="p">(</span><span class="n">i</span><span class="p">):</span>
+            <span class="n">pending</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">i</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">begin</span><span class="p">),</span> <span class="nb">int</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">end</span><span class="p">)))</span>
+            <span class="k">if</span> <span class="n">p</span><span class="o">.</span><span class="n">end</span> <span class="o">&gt;</span> <span class="n">pending</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">1</span><span class="p">]:</span>
+                <span class="n">flush_bytes</span><span class="p">()</span>
+            <span class="k">continue</span>
+        <span class="n">flush_bytes</span><span class="p">()</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">exact_a</span> <span class="o">=</span> <span class="n">char_offset</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">begin</span><span class="p">)</span>
+        <span class="n">b</span><span class="p">,</span> <span class="n">exact_b</span> <span class="o">=</span> <span class="n">char_offset</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>
+        <span class="c1"># The surface of a piece beginning with the word marker includes the preceding spaces. Token character</span>
+        <span class="c1"># spans, like the fast path below, exclude that separator.</span>
+        <span class="k">while</span> <span class="n">a</span> <span class="o">&lt;</span> <span class="n">b</span> <span class="ow">and</span> <span class="n">text</span><span class="p">[</span><span class="n">a</span><span class="p">]</span><span class="o">.</span><span class="n">isspace</span><span class="p">():</span>
+            <span class="n">a</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="n">t</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">i</span><span class="p">,</span> <span class="s2">"char_start"</span><span class="p">:</span> <span class="n">a</span><span class="p">,</span> <span class="s2">"char_end"</span><span class="p">:</span> <span class="n">b</span><span class="p">}</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">exact_a</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">exact_b</span><span class="p">:</span>
+            <span class="n">t</span><span class="p">[</span><span class="s2">"approx"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+    <span class="n">flush_bytes</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">out</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">tokenize</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""The transcript as the model's tokens, each with the [char_start, char_end) span of the original text it</span>
+<span class="sd">    covers. The whole transcript is encoded at once: tabs, newlines and other non-space separators can change the</span>
+<span class="sd">    SentencePiece sequence, so encoding whitespace chunks independently is not equivalent. A token that is only the</span>
+<span class="sd">    word-start marker covers no characters. Byte-fallback tokens for one Unicode character all cover that character.</span>
+<span class="sd">    The common identity-normalized path is mapped without a proto; tokenizer normalization falls back to its original</span>
+<span class="sd">    text byte offsets."""</span>
+    <span class="n">ids</span> <span class="o">=</span> <span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">sp</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">text</span><span class="p">)]</span>
+    <span class="n">out</span><span class="p">,</span> <span class="n">pending</span><span class="p">,</span> <span class="n">pos</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[],</span> <span class="mi">0</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">ids</span><span class="p">:</span>
+        <span class="n">piece</span> <span class="o">=</span> <span class="n">sp</span><span class="o">.</span><span class="n">id_to_piece</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+        <span class="n">m</span> <span class="o">=</span> <span class="n">_BYTE</span><span class="o">.</span><span class="n">match</span><span class="p">(</span><span class="n">piece</span><span class="p">)</span> <span class="k">if</span> <span class="n">sp</span><span class="o">.</span><span class="n">is_byte</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">m</span><span class="p">:</span>
+            <span class="n">pending</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">i</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="mi">16</span><span class="p">)))</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">ch</span> <span class="o">=</span> <span class="nb">bytes</span><span class="p">(</span><span class="n">v</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">pending</span><span class="p">)</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">)</span>
+            <span class="k">except</span> <span class="ne">UnicodeDecodeError</span><span class="p">:</span>
+                <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">pending</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">4</span><span class="p">:</span>
+                    <span class="k">continue</span>
+                <span class="k">return</span> <span class="n">_tokenize_proto</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">)</span>
+            <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">ch</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">text</span><span class="p">[</span><span class="n">pos</span><span class="p">:</span><span class="n">pos</span> <span class="o">+</span> <span class="n">n</span><span class="p">]</span> <span class="o">!=</span> <span class="n">ch</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">_tokenize_proto</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">j</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">pending</span><span class="p">:</span>
+                <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">j</span><span class="p">,</span> <span class="s2">"char_start"</span><span class="p">:</span> <span class="n">pos</span><span class="p">,</span> <span class="s2">"char_end"</span><span class="p">:</span> <span class="n">pos</span> <span class="o">+</span> <span class="n">n</span><span class="p">})</span>
+            <span class="n">pos</span> <span class="o">+=</span> <span class="n">n</span>
+            <span class="n">pending</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">continue</span>
+        <span class="k">if</span> <span class="n">pending</span> <span class="ow">or</span> <span class="n">i</span> <span class="o">==</span> <span class="n">sp</span><span class="o">.</span><span class="n">unk_id</span><span class="p">():</span>
+            <span class="k">return</span> <span class="n">_tokenize_proto</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">)</span>
+        <span class="k">if</span> <span class="s2">"▁"</span> <span class="ow">in</span> <span class="n">piece</span><span class="p">:</span>
+            <span class="c1"># SentencePiece's meta-space represents U+0020. Other Unicode whitespace is retained by this model as</span>
+            <span class="c1"># byte fallback and must not be skipped here.</span>
+            <span class="k">while</span> <span class="n">pos</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">)</span> <span class="ow">and</span> <span class="n">text</span><span class="p">[</span><span class="n">pos</span><span class="p">]</span> <span class="o">==</span> <span class="s2">" "</span><span class="p">:</span>
+                <span class="n">pos</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="n">s</span> <span class="o">=</span> <span class="n">piece</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"▁"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">s</span> <span class="ow">and</span> <span class="n">text</span><span class="p">[</span><span class="n">pos</span><span class="p">:</span><span class="n">pos</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">s</span><span class="p">)]</span> <span class="o">!=</span> <span class="n">s</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">_tokenize_proto</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">)</span>
+        <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">i</span><span class="p">,</span> <span class="s2">"char_start"</span><span class="p">:</span> <span class="n">pos</span><span class="p">,</span> <span class="s2">"char_end"</span><span class="p">:</span> <span class="nb">min</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">),</span> <span class="n">pos</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">s</span><span class="p">))})</span>
+        <span class="n">pos</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">text</span><span class="p">),</span> <span class="n">pos</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">s</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">pending</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span><span class="n">c</span> <span class="o">!=</span> <span class="s2">" "</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">text</span><span class="p">[</span><span class="n">pos</span><span class="p">:]):</span>
+        <span class="k">return</span> <span class="n">_tokenize_proto</span><span class="p">(</span><span class="n">sp</span><span class="p">,</span> <span class="n">text</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">out</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">alignable</span><span class="p">(</span><span class="n">toks</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">],</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">ctc_row</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span> <span class="n">punct</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Indices of the tokens that take part in the Viterbi: they have a CTC head row, and (unless `punct`) they</span>
+<span class="sd">    cover at least one letter, number or mark, or are a word-start marker the model writes between words."""</span>
+    <span class="n">keep</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">word_has_text</span> <span class="o">=</span> <span class="p">{</span><span class="n">a</span><span class="p">:</span> <span class="nb">any</span><span class="p">(</span><span class="n">_is_text_char</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">text</span><span class="p">[</span><span class="n">a</span><span class="p">:</span><span class="n">b</span><span class="p">])</span> <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">_word_spans</span><span class="p">(</span><span class="n">text</span><span class="p">)}</span>
+    <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">toks</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">ctc_row</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"id"</span><span class="p">],</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">s</span> <span class="o">=</span> <span class="n">text</span><span class="p">[</span><span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">]:</span><span class="n">t</span><span class="p">[</span><span class="s2">"char_end"</span><span class="p">]]</span>
+        <span class="c1"># Keep an empty word marker only for a chunk that has speech-like text. Otherwise an emoji- or</span>
+        <span class="c1"># punctuation-only transcript would report a successful alignment and score based on the marker alone.</span>
+        <span class="n">marker</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">s</span> <span class="ow">and</span> <span class="n">word_has_text</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">],</span> <span class="kc">False</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">marker</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span><span class="n">_is_text_char</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">s</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="n">punct</span> <span class="ow">and</span> <span class="nb">any</span><span class="p">(</span><span class="ow">not</span> <span class="n">c</span><span class="o">.</span><span class="n">isspace</span><span class="p">()</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">s</span><span class="p">)):</span>
+            <span class="n">keep</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">k</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">keep</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">min_frames</span><span class="p">(</span><span class="n">rows</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Frames a CTC path needs for these head rows: one per token, plus a blank between equal neighbours."""</span>
+    <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="n">rows</span><span class="p">)</span> <span class="o">+</span> <span class="nb">sum</span><span class="p">(</span><span class="mi">1</span> <span class="k">for</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">rows</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span> <span class="k">if</span> <span class="n">x</span> <span class="o">==</span> <span class="n">y</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">viterbi</span><span class="p">(</span><span class="n">lp</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">rows</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="nb">bool</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""CTC Viterbi forced alignment, the same path and tie breaks as the inference server's ctc_align_np, without</span>
+<span class="sd">    its (T, S) float emission table: emissions are gathered per frame, so memory is the int8 back-pointer table only</span>
+<span class="sd">    (T x S bytes, S = 2U + 1). Returns (first, last) frame of each token and ok."""</span>
+    <span class="k">if</span> <span class="n">np</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span><span class="s2">"numpy is required for viterbi alignment. Install it with: pip install numpy"</span><span class="p">)</span>
+    <span class="n">lp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">lp</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="n">T</span> <span class="o">=</span> <span class="n">lp</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="n">tgt</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+    <span class="n">U</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">tgt</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">T</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">U</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">U</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">U</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="kc">False</span>
+    <span class="n">S</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">U</span> <span class="o">+</span> <span class="mi">1</span>
+    <span class="n">ext</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+    <span class="n">ext</span><span class="p">[</span><span class="mi">1</span><span class="p">::</span><span class="mi">2</span><span class="p">]</span> <span class="o">=</span> <span class="n">tgt</span>
+    <span class="n">neg</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">(</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">)</span>
+    <span class="n">skip</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">S</span> <span class="o">&gt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="n">skip</span><span class="p">[</span><span class="mi">2</span><span class="p">:]</span> <span class="o">=</span> <span class="p">(</span><span class="n">ext</span><span class="p">[</span><span class="mi">2</span><span class="p">:]</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">ext</span><span class="p">[</span><span class="mi">2</span><span class="p">:]</span> <span class="o">!=</span> <span class="n">ext</span><span class="p">[:</span><span class="o">-</span><span class="mi">2</span><span class="p">])</span>
+    <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="n">neg</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+    <span class="n">alpha</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">lp</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">ext</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span>
+    <span class="n">alpha</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">lp</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">ext</span><span class="p">[</span><span class="mi">1</span><span class="p">]]</span>
+    <span class="c1"># For equal candidates, the reference implementation's argmax chooses stay, then step, then jump. Strict</span>
+    <span class="c1"># comparisons preserve those tie breaks without materializing a (3, S) candidate array on every frame.</span>
+    <span class="n">bp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">T</span><span class="p">,</span> <span class="n">S</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">int8</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">T</span><span class="p">):</span>
+        <span class="n">best</span> <span class="o">=</span> <span class="n">alpha</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">bt</span> <span class="o">=</span> <span class="n">bp</span><span class="p">[</span><span class="n">t</span><span class="p">]</span>
+        <span class="n">better</span> <span class="o">=</span> <span class="n">alpha</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">best</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
+        <span class="n">best</span><span class="p">[</span><span class="mi">1</span><span class="p">:][</span><span class="n">better</span><span class="p">]</span> <span class="o">=</span> <span class="n">alpha</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">][</span><span class="n">better</span><span class="p">]</span>
+        <span class="n">bt</span><span class="p">[</span><span class="mi">1</span><span class="p">:][</span><span class="n">better</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+        <span class="n">better</span> <span class="o">=</span> <span class="n">skip</span><span class="p">[</span><span class="mi">2</span><span class="p">:]</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">alpha</span><span class="p">[:</span><span class="o">-</span><span class="mi">2</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">best</span><span class="p">[</span><span class="mi">2</span><span class="p">:])</span>
+        <span class="n">best</span><span class="p">[</span><span class="mi">2</span><span class="p">:][</span><span class="n">better</span><span class="p">]</span> <span class="o">=</span> <span class="n">alpha</span><span class="p">[:</span><span class="o">-</span><span class="mi">2</span><span class="p">][</span><span class="n">better</span><span class="p">]</span>
+        <span class="n">bt</span><span class="p">[</span><span class="mi">2</span><span class="p">:][</span><span class="n">better</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">best</span> <span class="o">+</span> <span class="n">lp</span><span class="p">[</span><span class="n">t</span><span class="p">,</span> <span class="n">ext</span><span class="p">]</span>
+    <span class="n">a_last</span><span class="p">,</span> <span class="n">a_tok</span> <span class="o">=</span> <span class="n">alpha</span><span class="p">[</span><span class="mi">2</span> <span class="o">*</span> <span class="n">U</span><span class="p">],</span> <span class="n">alpha</span><span class="p">[</span><span class="mi">2</span> <span class="o">*</span> <span class="n">U</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span>
+    <span class="n">s</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">U</span> <span class="o">-</span> <span class="mi">1</span> <span class="k">if</span> <span class="n">a_tok</span> <span class="o">&gt;</span> <span class="n">a_last</span> <span class="k">else</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">U</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">a_last</span><span class="p">,</span> <span class="n">a_tok</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">U</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">U</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="kc">False</span>
+    <span class="n">first</span><span class="p">,</span> <span class="n">last</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">U</span><span class="p">,</span> <span class="n">T</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">U</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">T</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">s</span> <span class="o">%</span> <span class="mi">2</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">j</span> <span class="o">=</span> <span class="p">(</span><span class="n">s</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span>
+            <span class="n">first</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">first</span><span class="p">[</span><span class="n">j</span><span class="p">],</span> <span class="n">t</span><span class="p">)</span>
+            <span class="n">last</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">last</span><span class="p">[</span><span class="n">j</span><span class="p">],</span> <span class="n">t</span><span class="p">)</span>
+        <span class="n">s</span> <span class="o">-=</span> <span class="nb">int</span><span class="p">(</span><span class="n">bp</span><span class="p">[</span><span class="n">t</span><span class="p">,</span> <span class="n">s</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">first</span><span class="p">,</span> <span class="n">last</span><span class="p">,</span> <span class="kc">True</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">token_times</span><span class="p">(</span><span class="n">toks</span><span class="p">,</span> <span class="n">keep</span><span class="p">,</span> <span class="n">first</span><span class="p">,</span> <span class="n">last</span><span class="p">,</span> <span class="n">lp</span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">t0</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">t1</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Fill each token's start / end (seconds) and score (mean probability of its row over its CTC spike frames).</span>
+<span class="sd">    Tokens outside the alignment take the previous aligned token's end (or the next one's start) and aligned False.</span>
+<span class="sd">    `t0` / `t1` are frame start / end times, clipped to their audio windows; `text` is the original transcript."""</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">toks</span><span class="p">:</span>
+        <span class="n">t</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">start</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">aligned</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">score</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">j</span><span class="p">,</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">keep</span><span class="p">):</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">first</span><span class="p">[</span><span class="n">j</span><span class="p">]),</span> <span class="nb">int</span><span class="p">(</span><span class="n">last</span><span class="p">[</span><span class="n">j</span><span class="p">])</span>
+        <span class="n">t</span> <span class="o">=</span> <span class="n">toks</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+        <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">],</span> <span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">],</span> <span class="n">t</span><span class="p">[</span><span class="s2">"aligned"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">t0</span><span class="p">[</span><span class="n">a</span><span class="p">]),</span> <span class="nb">float</span><span class="p">(</span><span class="n">t1</span><span class="p">[</span><span class="n">b</span><span class="p">]),</span> <span class="kc">True</span>
+        <span class="n">t</span><span class="p">[</span><span class="s2">"score"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">lp</span><span class="p">[</span><span class="n">a</span><span class="p">:</span><span class="n">b</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">rows</span><span class="p">[</span><span class="n">j</span><span class="p">]])</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span>
+    <span class="c1"># CTC fires one short spike per token (usually 1-2 frames near its start) and marks the rest of the sound as</span>
+    <span class="c1"># blank, so a spike alone squeezes a whole sub-word into 80 ms. Each token with text is extended towards the next</span>
+    <span class="c1"># token's start, by at most CHAR_S per character it writes (a pause longer than that stays a gap).</span>
+    <span class="n">al_idx</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">keep</span><span class="p">)</span>
+    <span class="n">audio_end</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">t1</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+    <span class="n">nxt_start</span><span class="p">,</span> <span class="n">later</span> <span class="o">=</span> <span class="p">[</span><span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">al_idx</span><span class="p">),</span> <span class="kc">None</span>    <span class="c1"># the next aligned token's later start, one backward pass</span>
+    <span class="k">for</span> <span class="n">q</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">al_idx</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">):</span>
+        <span class="n">s0</span> <span class="o">=</span> <span class="n">toks</span><span class="p">[</span><span class="n">al_idx</span><span class="p">[</span><span class="n">q</span><span class="p">]][</span><span class="s2">"start"</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">later</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">later</span> <span class="o">&gt;</span> <span class="n">s0</span><span class="p">:</span>
+            <span class="n">nxt_start</span><span class="p">[</span><span class="n">q</span><span class="p">]</span> <span class="o">=</span> <span class="n">later</span>
+        <span class="k">elif</span> <span class="n">q</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">al_idx</span><span class="p">):</span>
+            <span class="n">nxt_start</span><span class="p">[</span><span class="n">q</span><span class="p">]</span> <span class="o">=</span> <span class="n">nxt_start</span><span class="p">[</span><span class="n">q</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="n">later</span> <span class="o">=</span> <span class="n">s0</span>
+    <span class="k">for</span> <span class="n">q</span><span class="p">,</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">al_idx</span><span class="p">):</span>
+        <span class="n">t</span> <span class="o">=</span> <span class="n">toks</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+        <span class="n">n</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="mi">1</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">text</span><span class="p">[</span><span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">]:</span><span class="n">t</span><span class="p">[</span><span class="s2">"char_end"</span><span class="p">]]</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">c</span><span class="o">.</span><span class="n">isspace</span><span class="p">()</span> <span class="ow">and</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">c</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"M"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">nxt</span> <span class="o">=</span> <span class="n">nxt_start</span><span class="p">[</span><span class="n">q</span><span class="p">]</span>
+        <span class="n">want</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="o">+</span> <span class="nb">max</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="o">-</span> <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">],</span> <span class="n">n</span> <span class="o">*</span> <span class="n">CHAR_S</span><span class="p">),</span> <span class="n">audio_end</span><span class="p">)</span>
+        <span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">],</span> <span class="nb">min</span><span class="p">(</span><span class="n">want</span><span class="p">,</span> <span class="n">nxt</span><span class="p">)</span> <span class="k">if</span> <span class="n">nxt</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">want</span><span class="p">)</span>
+    <span class="n">prev</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">toks</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"aligned"</span><span class="p">]:</span>
+            <span class="n">prev</span> <span class="o">=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span>
+        <span class="k">elif</span> <span class="n">prev</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="o">=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="o">=</span> <span class="n">prev</span>
+    <span class="n">nxt</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">reversed</span><span class="p">(</span><span class="n">toks</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"aligned"</span><span class="p">]:</span>
+            <span class="n">nxt</span> <span class="o">=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span>
+        <span class="k">elif</span> <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">nxt</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="o">=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="o">=</span> <span class="n">nxt</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">char_times</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">toks</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Per character of the original text (whitespace left out): start / end interpolated inside its token(s).</span>
+<span class="sd">    Combining marks share the time of their base character. A character covered by several tokens (byte fallback)</span>
+<span class="sd">    spans all of them."""</span>
+    <span class="n">span</span> <span class="o">=</span> <span class="p">{}</span>                                   <span class="c1"># char index -&gt; [start, end, aligned]</span>
+    <span class="n">by_tok</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">toks</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">t</span><span class="p">[</span><span class="s2">"char_end"</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">]:</span>
+            <span class="k">continue</span>
+        <span class="n">by_tok</span><span class="o">.</span><span class="n">setdefault</span><span class="p">((</span><span class="n">t</span><span class="p">[</span><span class="s2">"char_start"</span><span class="p">],</span> <span class="n">t</span><span class="p">[</span><span class="s2">"char_end"</span><span class="p">]),</span> <span class="p">[])</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+    <span class="k">for</span> <span class="p">(</span><span class="n">cs</span><span class="p">,</span> <span class="n">ce</span><span class="p">),</span> <span class="n">ts</span> <span class="ow">in</span> <span class="n">by_tok</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="n">s0</span><span class="p">,</span> <span class="n">e0</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">ts</span><span class="p">),</span> <span class="nb">max</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">ts</span><span class="p">)</span>
+        <span class="n">al</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="s2">"aligned"</span><span class="p">]</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">ts</span><span class="p">)</span>
+        <span class="n">idx</span> <span class="o">=</span> <span class="p">[</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">cs</span><span class="p">,</span> <span class="n">ce</span><span class="p">)</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">text</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">isspace</span><span class="p">()]</span>
+        <span class="n">base</span> <span class="o">=</span> <span class="p">[</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx</span> <span class="k">if</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">text</span><span class="p">[</span><span class="n">i</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"M"</span><span class="p">]</span> <span class="ow">or</span> <span class="n">idx</span>
+        <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">base</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">q</span><span class="p">,</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">base</span><span class="p">):</span>
+            <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">s0</span> <span class="o">+</span> <span class="p">(</span><span class="n">e0</span> <span class="o">-</span> <span class="n">s0</span><span class="p">)</span> <span class="o">*</span> <span class="n">q</span> <span class="o">/</span> <span class="n">n</span><span class="p">,</span> <span class="n">s0</span> <span class="o">+</span> <span class="p">(</span><span class="n">e0</span> <span class="o">-</span> <span class="n">s0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">q</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span>
+            <span class="k">if</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">span</span><span class="p">:</span>
+                <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="nb">min</span><span class="p">(</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">0</span><span class="p">],</span> <span class="n">a</span><span class="p">),</span> <span class="nb">max</span><span class="p">(</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">1</span><span class="p">],</span> <span class="n">b</span><span class="p">),</span> <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">2</span><span class="p">]</span> <span class="ow">or</span> <span class="n">al</span><span class="p">]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">al</span><span class="p">]</span>
+        <span class="n">last</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx</span><span class="p">:</span>                           <span class="c1"># marks: the time of the base before them (or after, at the start)</span>
+            <span class="k">if</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">span</span> <span class="ow">and</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">text</span><span class="p">[</span><span class="n">i</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"M"</span><span class="p">:</span>
+                <span class="n">last</span> <span class="o">=</span> <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+            <span class="k">elif</span> <span class="n">last</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">last</span><span class="p">)</span>
+        <span class="n">first_base</span> <span class="o">=</span> <span class="nb">next</span><span class="p">((</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx</span> <span class="k">if</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">span</span><span class="p">),</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">idx</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">i</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">span</span> <span class="ow">and</span> <span class="n">first_base</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">first_base</span><span class="p">)</span>
+    <span class="c1"># A combining mark may be a byte-fallback token (or its own ordinary piece), hence have a different token span</span>
+    <span class="c1"># from its base. Apply the documented base-time rule across token boundaries too, without crossing whitespace.</span>
+    <span class="n">leading</span><span class="p">,</span> <span class="n">last_base</span> <span class="o">=</span> <span class="p">[],</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">c</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">text</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">c</span><span class="o">.</span><span class="n">isspace</span><span class="p">():</span>
+            <span class="n">leading</span><span class="p">,</span> <span class="n">last_base</span> <span class="o">=</span> <span class="p">[],</span> <span class="kc">None</span>
+        <span class="k">elif</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">c</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"M"</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">unicodedata</span><span class="o">.</span><span class="n">category</span><span class="p">(</span><span class="n">c</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"L"</span><span class="p">,</span> <span class="s2">"N"</span><span class="p">)</span> <span class="ow">and</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">span</span><span class="p">:</span>   <span class="c1"># a letter or number carries its marks</span>
+                <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="n">leading</span><span class="p">:</span>
+                    <span class="k">if</span> <span class="n">j</span> <span class="ow">in</span> <span class="n">span</span><span class="p">:</span>
+                        <span class="n">span</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">0</span><span class="p">],</span> <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">1</span><span class="p">],</span> <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">2</span><span class="p">]</span> <span class="ow">or</span> <span class="n">span</span><span class="p">[</span><span class="n">j</span><span class="p">][</span><span class="mi">2</span><span class="p">]]</span>
+                <span class="n">leading</span><span class="p">,</span> <span class="n">last_base</span> <span class="o">=</span> <span class="p">[],</span> <span class="n">i</span>
+            <span class="k">else</span><span class="p">:</span>                               <span class="c1"># punctuation / symbols carry no marks: marks after them stay</span>
+                <span class="n">leading</span><span class="p">,</span> <span class="n">last_base</span> <span class="o">=</span> <span class="p">[],</span> <span class="kc">None</span>
+        <span class="k">elif</span> <span class="n">last_base</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">last_base</span> <span class="ow">in</span> <span class="n">span</span> <span class="ow">and</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">span</span><span class="p">:</span>
+            <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="n">span</span><span class="p">[</span><span class="n">last_base</span><span class="p">][</span><span class="mi">0</span><span class="p">],</span> <span class="n">span</span><span class="p">[</span><span class="n">last_base</span><span class="p">][</span><span class="mi">1</span><span class="p">],</span> <span class="n">span</span><span class="p">[</span><span class="n">last_base</span><span class="p">][</span><span class="mi">2</span><span class="p">]</span> <span class="ow">or</span> <span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">2</span><span class="p">]]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">leading</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[{</span><span class="s2">"char"</span><span class="p">:</span> <span class="n">text</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="s2">"index"</span><span class="p">:</span> <span class="n">i</span><span class="p">,</span> <span class="s2">"start"</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">0</span><span class="p">],</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"end"</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">1</span><span class="p">],</span> <span class="mi">3</span><span class="p">),</span>
+             <span class="s2">"aligned"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">span</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">2</span><span class="p">])}</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">span</span><span class="p">)]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">word_times</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">chars</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Whitespace-separated words of the original text with the span of their characters' times."""</span>
+    <span class="n">by_i</span> <span class="o">=</span> <span class="p">{</span><span class="n">c</span><span class="p">[</span><span class="s2">"index"</span><span class="p">]:</span> <span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">chars</span><span class="p">}</span>
+    <span class="n">out</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">_word_spans</span><span class="p">(</span><span class="n">text</span><span class="p">):</span>
+        <span class="n">cs</span> <span class="o">=</span> <span class="p">[</span><span class="n">by_i</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span> <span class="k">if</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">by_i</span><span class="p">]</span>
+        <span class="n">al</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">cs</span> <span class="k">if</span> <span class="n">c</span><span class="p">[</span><span class="s2">"aligned"</span><span class="p">]]</span>
+        <span class="n">use</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="p">(</span><span class="n">al</span> <span class="ow">or</span> <span class="n">cs</span><span class="p">)</span> <span class="k">if</span> <span class="n">c</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"text"</span><span class="p">:</span> <span class="n">text</span><span class="p">[</span><span class="n">a</span><span class="p">:</span><span class="n">b</span><span class="p">],</span> <span class="s2">"char_start"</span><span class="p">:</span> <span class="n">a</span><span class="p">,</span> <span class="s2">"char_end"</span><span class="p">:</span> <span class="n">b</span><span class="p">,</span>
+                    <span class="s2">"start"</span><span class="p">:</span> <span class="nb">min</span><span class="p">(</span><span class="n">c</span><span class="p">[</span><span class="s2">"start"</span><span class="p">]</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">use</span><span class="p">)</span> <span class="k">if</span> <span class="n">use</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
+                    <span class="s2">"end"</span><span class="p">:</span> <span class="nb">max</span><span class="p">(</span><span class="n">c</span><span class="p">[</span><span class="s2">"end"</span><span class="p">]</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">use</span><span class="p">)</span> <span class="k">if</span> <span class="n">use</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">"aligned"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">al</span><span class="p">)})</span>
+    <span class="k">return</span> <span class="n">out</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_levels</span><span class="p">(</span><span class="n">v</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""level=word,char,token (any of them; default word,char)."""</span>
+    <span class="k">if</span> <span class="n">v</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">(</span><span class="s2">"word"</span><span class="p">,</span> <span class="s2">"char"</span><span class="p">)</span>
+    <span class="n">lv</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">v</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">","</span><span class="p">)</span> <span class="k">if</span> <span class="n">x</span><span class="o">.</span><span class="n">strip</span><span class="p">()))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">lv</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span><span class="n">x</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">LEVELS</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">lv</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"level must be a comma list of </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">LEVELS</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">lv</span>
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2021-2026, PyThaiASR (Apache Software License 2.0).</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
