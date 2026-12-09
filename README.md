@@ -47,6 +47,13 @@ PyThaiASR includes a built-in ONNX diarization engine out-of-the-box requiring n
 pip install pythaiasr[diarize]
 ```
 
+**For forced alignment (`align`):**
+Forced alignment tokenizes the transcript with the model's SentencePiece tokenizer:
+
+```sh
+pip install pythaiasr[align]
+```
+
 ## Usage
 
 ### File-based ASR
@@ -188,6 +195,68 @@ Transcribing turns with Typhoon ASR: examples/../tests/test-diarize.wav ...
 [  6.81s ->   8.39s] SPEAKER_01: ใช้งานได้ดีทีเดียว
 ```
 
+### Forced alignment
+
+Given audio and its transcript, `align` finds when each word and character is spoken. It uses the VISAI OpenSpeech
+offline model's CTC head (a port of the forced alignment in
+[visai-openspeech-inference-server](https://github.com/visai-ai/visai-openspeech-inference-server), Apache-2.0).
+Run from the repository root:
+
+```python
+from pythaiasr import align
+
+res = align("tests/test.wav", "และนี่ เป็นการทดสอบ เสียงภาษาไทย")
+print(res["score"])  # 0 to 1: how well the transcript matches the audio
+for w in res["words"]:
+    print(f"{w['start']:5.2f} {w['end']:5.2f} {w['text']}")
+#  0.00  0.24 และนี่
+#  0.56  0.96 เป็นการทดสอบ
+#  1.12  2.05 เสียงภาษาไทย
+```
+
+- The transcript is split into the model's tokens; the audio is cut into windows the way the inference server cuts
+  them (up to 30 s each, cut at pauses; a last window under 4 s is re-cut together with the one before it), and one
+  CTC Viterbi path over all windows places every token in order. (`asr` keeps its own long-form windowing.)
+- `align` loads only what it needs: the tokenizer, the offline model's full encoder and its CTC log-probability
+  head (no attention decoder, no CTC-only encoder). The engine is kept per `(model, device)`, separately from `asr`,
+  and `align` is safe to call from several threads. The precision in the model name (`visai-openspeech-offline`,
+  `-int8`, `-int4`) selects the encoder; the CTC head is always FP32. The streaming model has no full-context
+  encoder, so alignment always uses the offline model.
+- Input checks run before any ONNX graph is loaded or downloaded: missing packages, empty or punctuation-only text
+  and empty audio are rejected before anything is fetched; the token, frame and memory checks need the tokenizer,
+  so `spec.json` and `tokenizer.model` may be fetched first.
+- The CTC head file is hashed every time it is loaded and must match the pinned SHA-256; a mismatching file is
+  replaced from a verified copy (or alignment stops with an error), never loaded.
+- On first use it downloads the CTC head `ctc_lp.fp32.onnx` (65 MB) next to the offline model files, from a pinned
+  revision of `VISAI-AI/visai-openspeech-offline-flash-preview`, and checks its SHA-256 (local copies in the usual
+  candidate folders are used first). The PyThaiNLP mirror could host the same file instead: pass its URL to
+  `get_visai_openspeech_align_model_files(urls=...)`; the SHA-256 check still applies. The model files are licensed
+  CC BY-SA 4.0 by their authors, separately from this library's Apache-2.0 code.
+- Times are seconds from the start of the audio at 80 ms resolution. The CTC head marks a token with a short spike,
+  so each token's span is stretched toward the next token's start by at most 0.1 s per character it writes; a longer
+  pause stays a gap. Character times are each character's share of its token's span (Thai vowel and tone marks
+  above or below a letter take that letter's time): good to about 0.1 s, for highlighting, cutting and search.
+- `punct=False` (default) aligns the transcript without punctuation and symbols (apostrophes and hyphens between
+  letters stay) and returns each of them as a zero-length point with `aligned: False`; `punct=True` aligns them as
+  written. Write numbers, abbreviations and English terms the way the model writes them for the best result.
+- Errors: `AlignError` (a `ValueError`) when the transcript or the audio is empty, the transcript has more tokens
+  than the audio has 80 ms frames, has no alignment on this audio, or is too long to align in one pass (split the
+  audio and its transcript); `ImportError` naming `pythaiasr[align]` when sentencepiece or protobuf is missing.
+
+The result is a plain dict:
+
+| Key | Value |
+| --- | --- |
+| `ok` | `True` |
+| `score` | mean probability (0 to 1) the CTC head gives the transcript's tokens on their frames; low means the transcript and audio disagree |
+| `frame_seconds`, `windows` | frame length (0.08 s) and number of audio windows |
+| `tokens_aligned`, `tokens_unaligned` | tokens placed by the Viterbi path, and tokenized tokens left out of it (no CTC row; with `punct=True`, punctuation the CTC head does not write). With `punct=False` punctuation is removed before tokenization, so it is not counted here: it appears in `chars` with `aligned: False` |
+| `words` (level `word`) | whitespace-separated chunks of the transcript: `text`, `char_start`, `char_end`, `start`, `end`, `aligned` (Thai written without spaces is one chunk per phrase) |
+| `chars` (level `char`) | each non-space character: `char`, `index`, `start`, `end`, `aligned` |
+| `tokens` (level `token`) | each model token: `text`, `char_start`, `char_end`, `start`, `end`, `aligned`, `score`; an empty span is the word-start marker |
+
+Offsets (`char_start`, `char_end`, `index`) count Unicode code points of the given `text`.
+
 ### API
 
 #### asr
@@ -212,6 +281,32 @@ asr(
 - return_timestamps: Return timestamps dictionary (`True`, `"word"`, or `"char"`)
 - timestamps: Alias for `return_timestamps`
 - return: Thai text from ASR (`str`) or dictionary with `"text"`, `"chunks"`, and `"timestamps"` if `return_timestamps=True`
+
+#### align
+
+```python
+align(
+    data: Union[str, np.ndarray],
+    text: str,
+    model: str = "visai-openspeech-offline",
+    sampling_rate: int = 16_000,
+    levels: Union[str, tuple, list] = ("word", "char"),
+    punct: bool = False,
+    device: str = None,
+)
+```
+
+- data: path of sound file or numpy array of the voice
+- text: the transcript of the audio
+- model: a VISAI OpenSpeech offline model name (default: `visai-openspeech-offline`)
+- sampling_rate: The sample rate of `data` when it is an array
+- levels: any of `"word"`, `"char"`, `"token"` (tuple, list, or comma separated string)
+- punct: align punctuation and symbols as written (default `False`)
+- device: device (`auto`, `cpu`, `cuda`)
+- return: dictionary with `"score"`, `"words"`, `"chars"` and/or `"tokens"` (see [Forced alignment](#forced-alignment))
+
+The same is available on the engine: `VisaiOpenSpeechOffline(...).align(data, text, ...)` (any mode; `mode="align"`
+builds an alignment-only engine).
 
 #### stream_asr
 

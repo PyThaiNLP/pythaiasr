@@ -2,6 +2,7 @@
 import os
 import sys
 import logging
+import threading
 from typing import Optional, Union
 
 try:
@@ -34,6 +35,7 @@ from pythaiasr.download import (
     get_typhoon_edge_streaming_asr_model_files,
     get_visai_openspeech_offline_model_files,
     get_visai_openspeech_streaming_model_files,
+    get_visai_openspeech_align_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -77,6 +79,7 @@ from pythaiasr.visai_openspeech import (
     VisaiOpenSpeechStreamingASR,
     VisaiStreamingSession,
 )
+from pythaiasr.visai_align import AlignError
 from pythaiasr.diarization import (
     Diarization,
     NemotronDiarization,
@@ -91,6 +94,29 @@ from pythaiasr.diarization import (
 # Friendly aliases
 TyphoonASR = FastConformerRNNT
 
+
+
+# VISAI OpenSpeech offline model names (also the models `align` accepts)
+VISAI_OFFLINE_MODELS = (
+    "visai_openspeech",
+    "visai-openspeech",
+    "visai_openspeech_offline",
+    "visai-openspeech-offline",
+    "visai_openspeech_offline_fp32",
+    "visai-openspeech-offline-fp32",
+    "visai_openspeech_offline_int8",
+    "visai-openspeech-offline-int8",
+    "visai_openspeech_offline_int4",
+    "visai-openspeech-offline-int4",
+    "visai_openspeech_offline_ctc",
+    "visai_openspeech_offline_ctc_fp32",
+    "visai_openspeech_offline_ctc_int8",
+    "visai_openspeech_offline_ctc_int4",
+    "VISAI-AI/visai-openspeech-offline-flash-preview",
+    "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+    "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int8",
+    "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int4",
+)
 
 
 class ASR:
@@ -262,26 +288,7 @@ class ASR:
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int8",
             "pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx-int4",
         ]
-        self.visai_offline_models = [
-            "visai_openspeech",
-            "visai-openspeech",
-            "visai_openspeech_offline",
-            "visai-openspeech-offline",
-            "visai_openspeech_offline_fp32",
-            "visai-openspeech-offline-fp32",
-            "visai_openspeech_offline_int8",
-            "visai-openspeech-offline-int8",
-            "visai_openspeech_offline_int4",
-            "visai-openspeech-offline-int4",
-            "visai_openspeech_offline_ctc",
-            "visai_openspeech_offline_ctc_fp32",
-            "visai_openspeech_offline_ctc_int8",
-            "visai_openspeech_offline_ctc_int4",
-            "VISAI-AI/visai-openspeech-offline-flash-preview",
-            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx",
-            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int8",
-            "pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx-int4",
-        ]
+        self.visai_offline_models = list(VISAI_OFFLINE_MODELS)
         self.visai_streaming_models = [
             "visai_openspeech_streaming",
             "visai-openspeech-streaming",
@@ -660,6 +667,91 @@ def asr(
     )
 
 
+_align_engines = {}  # (model, device) -> align-only VisaiOpenSpeechOffline, separate from asr()'s model
+_align_lock = threading.Lock()
+
+
+def _align_precision(model: str) -> str:
+    if "int4" in model:
+        return "int4"
+    if "int8" in model:
+        return "int8"
+    return "fp32"
+
+
+def align(
+    data: Union[str, np.ndarray],
+    text: str,
+    model: str = "visai-openspeech-offline",
+    sampling_rate: int = 16_000,
+    levels: Union[str, tuple, list] = ("word", "char"),
+    punct: bool = False,
+    device: str = None,
+) -> dict:
+    """
+    Forced alignment: given audio and its transcript, find when each word and character is spoken.
+
+    The transcript is split into the model's tokens, the audio is cut into windows the way the VISAI OpenSpeech
+    inference server cuts them (up to 30 s each, cut at pauses), and one CTC Viterbi path over all windows places
+    every token in order. Alignment uses the VISAI OpenSpeech offline model's full encoder and CTC head only (no
+    attention decoder, no CTC-only encoder; the streaming model is not used), loaded on the first call and kept per
+    (model, device), separately from `asr`. It needs `pip install pythaiasr[align]` (sentencepiece, protobuf) and
+    downloads the CTC log-probability graph (`ctc_lp.fp32.onnx`, 65 MB) on first use. Thread-safe.
+
+    :param Union[str, np.ndarray] data: path of sound file or numpy array of the voice
+    :param str text: the transcript of the audio
+    :param str model: a VISAI OpenSpeech offline model name (default: "visai-openspeech-offline"); the precision
+        (FP32, INT8, INT4) of the name selects the encoder, the CTC head is FP32
+    :param int sampling_rate: The sample rate of `data` when it is an array
+    :param levels: any of "word", "char", "token" (tuple / list, or a comma separated string)
+    :param bool punct: align punctuation and symbols as written (default False: they are returned as
+        zero-length, unaligned points at the end of the character before them)
+    :param str device: device ("cpu", "cuda", "auto")
+    :return: dict with `ok`, `frame_seconds`, `windows`, `score`, `tokens_aligned`, `tokens_unaligned` and, per
+        level, `words` / `chars` / `tokens` lists (times in seconds from the start of the audio)
+    :rtype: dict
+    :raises AlignError: the transcript or audio is empty, the transcript has more tokens than the audio has frames,
+        has no alignment on this audio, or is too long to align in one pass
+
+    **Example:**
+        .. code-block:: python
+
+            from pythaiasr import align
+
+            res = align("audio.wav", "สวัสดีครับ ยินดีต้อนรับ")
+            for w in res["words"]:
+                print(w["text"], w["start"], w["end"])
+    """
+    if model not in VISAI_OFFLINE_MODELS:
+        raise ValueError(
+            f"align supports the VISAI OpenSpeech offline models {list(VISAI_OFFLINE_MODELS)}, not {model!r}"
+        )
+    # Checks that need no model file run before the engine (spec.json, tokenizer) is built
+    from pythaiasr.visai_openspeech import _align_levels, _prepare_audio, _require_align_deps
+
+    from pythaiasr.visai_align import spoken_view
+
+    levels = _align_levels(levels)
+    _require_align_deps()
+    if not isinstance(text, str) or not text.strip():
+        raise AlignError("the transcript is empty")
+    if not punct and not spoken_view(text)[0].strip():
+        raise AlignError("nothing to align: the transcript has only punctuation and symbols")
+    audio = _prepare_audio(data, sampling_rate=sampling_rate, target_sr=16_000)
+    if len(audio) == 0:
+        raise AlignError("the audio is empty")
+
+    dev = device if device is not None else "auto"
+    key = (model, dev)
+    with _align_lock:  # one engine per (model, device); the local reference stays valid for this call
+        engine = _align_engines.get(key)
+        if engine is None:
+            engine = VisaiOpenSpeechOffline(device=dev, precision=_align_precision(model), mode="align")
+            _align_engines[key] = engine
+
+    return engine.align(audio, text, sampling_rate=16_000, levels=levels, punct=punct)
+
+
 def stream_asr(
     model: str = _model_name,
     lm: bool = False,
@@ -814,6 +906,8 @@ def stream_asr(
 __all__ = [
     "ASR",
     "asr",
+    "align",
+    "AlignError",
     "stream_asr",
     "Diarization",
     "NemotronDiarization",
@@ -866,6 +960,7 @@ __all__ = [
     "get_typhoon_edge_streaming_asr_model_files",
     "get_visai_openspeech_offline_model_files",
     "get_visai_openspeech_streaming_model_files",
+    "get_visai_openspeech_align_model_files",
     "download_file",
 ]
 

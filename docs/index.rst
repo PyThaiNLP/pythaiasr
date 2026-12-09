@@ -15,6 +15,8 @@ Core ASR
 
 .. autofunction:: stream_asr
 
+.. autofunction:: align
+
 Typhoon ASR
 -----------
 
@@ -56,6 +58,46 @@ ONNX-based offline and streaming Thai ASR models from VISAI OpenSpeech.
 
 .. autoclass:: VisaiStreamingSession
    :members:
+
+Forced alignment
+----------------
+
+Given audio and its transcript, :func:`align` finds when each word and character is spoken, with the VISAI
+OpenSpeech offline model's CTC head. It is a port of the forced alignment in
+`visai-openspeech-inference-server <https://github.com/visai-ai/visai-openspeech-inference-server>`_ (Apache-2.0)
+and needs the ``sentencepiece`` and ``protobuf`` packages (``pip install pythaiasr[align]``). It loads only the
+tokenizer, the offline model's full encoder and its CTC log-probability head ``ctc_lp.fp32.onnx`` (65 MB, downloaded
+on first use from a pinned revision of ``VISAI-AI/visai-openspeech-offline-flash-preview`` and checked by SHA-256;
+the model files are CC BY-SA 4.0, separate from the Apache-2.0 code). Input checks run before any ONNX graph is
+loaded or downloaded (``spec.json`` and the tokenizer may be fetched first for the token checks); the CTC head file
+is hashed before it is loaded. Long audio is cut into windows the way the inference server cuts them. Alignment always uses
+the offline model.
+
+.. code-block:: python
+
+    from pythaiasr import align
+
+    res = align("tests/test.wav", "และนี่ เป็นการทดสอบ เสียงภาษาไทย", levels=("word", "char"))
+    print(res["score"])  # 0 to 1: how well the transcript matches the audio
+    for w in res["words"]:
+        print(w["start"], w["end"], w["text"])
+
+The result is a dict with ``ok``, ``score``, ``frame_seconds``, ``windows``, ``tokens_aligned``,
+``tokens_unaligned`` and, per requested level:
+
+- ``words``: whitespace-separated chunks of the transcript with ``text``, ``char_start``, ``char_end``, ``start``,
+  ``end`` (seconds) and ``aligned``;
+- ``chars``: each non-space character with ``char``, ``index``, ``start``, ``end`` and ``aligned``;
+- ``tokens``: each model token with ``text``, ``char_start``, ``char_end``, ``start``, ``end``, ``aligned`` and
+  ``score``.
+
+Times have 80 ms resolution; character times are good to about 0.1 s. With ``punct=False`` (default) punctuation
+and symbols are removed before tokenization (so ``tokens_unaligned`` does not count them) and returned in ``chars``
+as zero-length points with ``aligned`` false. :class:`AlignError` (a ``ValueError``) is raised when the transcript
+or audio is empty, the transcript has more tokens than the audio has frames, has no alignment on this audio, or is
+too long to align in one pass.
+
+.. autoclass:: AlignError
 
 Lomasub Whisper ASR
 -------------------
@@ -122,6 +164,8 @@ Model Download & Cache Utilities
 .. autofunction:: get_visai_openspeech_offline_model_files
 
 .. autofunction:: get_visai_openspeech_streaming_model_files
+
+.. autofunction:: get_visai_openspeech_align_model_files
 
 .. autofunction:: get_lomasub_asr_model_files
 

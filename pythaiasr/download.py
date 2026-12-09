@@ -2,6 +2,8 @@
 import os
 import sys
 import shutil
+import tempfile
+import hashlib
 import urllib.request
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -276,8 +278,10 @@ def download_file(url: str, dest_path: str, chunk_size: int = 1024 * 1024) -> st
     dest_path = os.path.abspath(dest_path)
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
 
-    temp_path = f"{dest_path}.tmp"
     filename = os.path.basename(dest_path)
+    # a temp file unique to this call, so concurrent downloads of the same file (threads or processes) never share one
+    fd, temp_path = tempfile.mkstemp(prefix=f".{filename}.", suffix=".tmp", dir=os.path.dirname(dest_path))
+    os.close(fd)
 
     print(f"Downloading {filename} from {url} ...")
 
@@ -326,7 +330,7 @@ def download_file(url: str, dest_path: str, chunk_size: int = 1024 * 1024) -> st
             if total_size > 0:
                 sys.stdout.write("\n")
 
-        shutil.move(temp_path, dest_path)
+        os.replace(temp_path, dest_path)
         print(f"Saved: {dest_path}")
         return dest_path
     except Exception as e:
@@ -1304,4 +1308,146 @@ def get_visai_openspeech_streaming_model_files(
     return paths
 
 
+# ==============================================================================
+# VISAI OpenSpeech forced alignment (CTC log-probability head)
+# ==============================================================================
 
+# The CTC log-probability graph (encoder output -> CTC log-probs) is published in the official VISAI repo (model files
+# under CC BY-SA 4.0), pinned here to one commit and checked by SHA-256. It is FP32 for every precision: the INT8 /
+# INT4 encoders take and give FP32 tensors. A mirror (for example the PyThaiNLP repo) could host the same file: pass
+# its URL in `urls`; the SHA-256 check still applies.
+VISAI_CTC_LP_REVISION = "60b38667eb8ba881d532c18037aa3228a5f82e85"
+VISAI_CTC_LP_SHA256 = "659f5012a90d358b978ca92590017660b9860298be66fc412005ab0732cee90a"
+DEFAULT_VISAI_CTC_LP_URL = (
+    "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview/resolve/"
+    f"{VISAI_CTC_LP_REVISION}/ctc_lp.fp32.onnx"
+)
+# SHA-256 of the comma-joined `vocab.ctc_ids` of spec.json at that revision: the vocabulary rows of the pinned head
+VISAI_CTC_IDS_SHA256 = "1a31a79f976e6a453c9775effa044bfcfd1b5b743d8b1c3a5c2b2d59a0363d95"
+VISAI_ALIGN_FILES = ("encoder", "ctc_lp", "spec", "tokenizer")
+
+
+def _sha256_file(path: str, chunk_size: int = 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(chunk_size), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def get_visai_openspeech_align_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    urls: Optional[Dict[str, str]] = None,
+    keys: Tuple[str, ...] = VISAI_ALIGN_FILES,
+) -> Dict[str, str]:
+    """Ensure the files VISAI OpenSpeech forced alignment needs exist locally, downloading if missing.
+
+    Alignment runs the full offline encoder (the graph the attention decoder mode uses, which also returns the encoder
+    output) and the CTC log-probability graph `ctc_lp.fp32.onnx` on that output. Like
+    `get_visai_openspeech_offline_model_files`, files are first looked for in local candidate folders. The CTC graph
+    comes from a pinned revision of VISAI-AI/visai-openspeech-offline-flash-preview and its SHA-256 is checked after
+    download (a mismatching file is removed).
+
+    :param model_dir: Directory to store/load model files (default: the offline model directory).
+    :param precision: Encoder precision: "fp32" (default), "int8", or "int4". The CTC graph is always FP32.
+    :param urls: Optional custom URL mapping with keys "encoder", "ctc_lp", "spec" and "tokenizer".
+    :param keys: Which of the files to ensure (default: all four).
+    :return: Dictionary of local file paths for `keys`.
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Offline: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    bad = [k for k in keys if k not in VISAI_ALIGN_FILES]
+    if bad:
+        raise ValueError(f"Unknown alignment file keys {bad}; choose from {list(VISAI_ALIGN_FILES)}")
+    if urls is None:
+        base = _VISAI_OFFLINE_FP32_BASE if precision == "fp32" else _VISAI_OFFLINE_QUANT_BASE
+        urls = dict(_build_visai_offline_urls(base, precision))
+        urls["ctc_lp"] = DEFAULT_VISAI_CTC_LP_URL
+    filenames = dict(_build_visai_offline_filenames(precision))
+    filenames["ctc_lp"] = "ctc_lp.fp32.onnx"
+
+    if model_dir is None:
+        model_dir = os.path.join(get_pythaiasr_path(), "visai-openspeech-offline-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    cand_names = [
+        "visai-openspeech-offline-flash-preview-onnx",
+        "visai-openspeech-offline-flash-preview",
+        "pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+    ]
+    cand_dirs = []
+    for name in cand_names:
+        for candidate in (os.path.abspath(name), os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name))):
+            if os.path.isdir(candidate) and candidate != model_dir and candidate not in cand_dirs:
+                cand_dirs.append(candidate)
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in keys}
+    for key in keys:
+        if key == "ctc_lp":
+            paths[key] = _ensure_ctc_lp(
+                paths[key], urls.get(key), [os.path.join(c, filenames[key]) for c in cand_dirs]
+            )
+            continue
+        if os.path.exists(paths[key]):
+            continue
+        for c in cand_dirs:  # local candidates first, as for the offline model files
+            src = os.path.join(c, filenames[key])
+            if os.path.exists(src):
+                try:
+                    shutil.copy2(src, paths[key])
+                except OSError:
+                    paths[key] = src
+                break
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+    return paths
+
+
+def _ensure_ctc_lp(dest: str, url: Optional[str], candidates) -> str:
+    """The pinned CTC head at `dest`, verified by SHA-256. An existing file is hashed every time; when it is missing
+    or does not match, it is replaced atomically from a verified local candidate or a verified download (both staged
+    in a unique temp file next to `dest` and checked before the rename). Raises if no verified source exists."""
+    if os.path.exists(dest):
+        if _sha256_file(dest) == VISAI_CTC_LP_SHA256:
+            return dest
+        print(f"{dest}: SHA-256 does not match the pinned CTC head; replacing it")
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+
+    def staged(fill) -> bool:
+        fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(dest)}.", suffix=".part", dir=folder)
+        os.close(fd)
+        try:
+            fill(tmp)
+            if _sha256_file(tmp) != VISAI_CTC_LP_SHA256:
+                return False
+            os.replace(tmp, dest)
+            return True
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    for src in candidates:
+        if os.path.exists(src) and _sha256_file(src) == VISAI_CTC_LP_SHA256:
+            try:
+                if staged(lambda tmp: shutil.copyfile(src, tmp)):
+                    return dest
+            except OSError:
+                return src  # read-only destination: use the verified candidate in place
+    if url:
+        if staged(lambda tmp: download_file(url, tmp)):
+            return dest
+        raise RuntimeError(
+            f"{url}: the downloaded file's SHA-256 does not match the pinned CTC head {VISAI_CTC_LP_SHA256}; "
+            "it was not installed"
+        )
+    raise RuntimeError(f"{dest}: no copy of the pinned CTC head (SHA-256 {VISAI_CTC_LP_SHA256}) is available")
