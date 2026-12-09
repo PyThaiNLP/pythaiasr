@@ -5,14 +5,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pythaiasr &mdash; PyThaiASR a90b69c documentation</title>
+  <title>pythaiasr &mdash; PyThaiASR 0661678 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
 
   
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=f7d67633"></script>
+      <script src="../_static/documentation_options.js?v=f46e81ef"></script>
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/js/theme.js"></script>
@@ -67,6 +67,7 @@
              
   <h1>Source code for pythaiasr</h1><div class="highlight"><pre>
 <span></span><span class="c1"># -*- coding: utf-8 -*-</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
@@ -104,6 +105,7 @@
     <span class="n">get_visai_openspeech_offline_model_files</span><span class="p">,</span>
     <span class="n">get_visai_openspeech_streaming_model_files</span><span class="p">,</span>
     <span class="n">get_visai_openspeech_align_model_files</span><span class="p">,</span>
+    <span class="n">get_paxa_poopeyasr_model_files</span><span class="p">,</span>
     <span class="n">download_file</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.typhoon</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -148,6 +150,12 @@
     <span class="n">VisaiStreamingSession</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.visai_align</span><span class="w"> </span><span class="kn">import</span> <span class="n">AlignError</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.paxa_poopeyasr</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">PaxaPoopeyASR</span><span class="p">,</span>
+    <span class="n">PaxaPoopeyASR50M</span><span class="p">,</span>
+    <span class="n">PoopeyASR</span><span class="p">,</span>
+    <span class="n">PaxaPoopeyStream</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.diarization</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">Diarization</span><span class="p">,</span>
     <span class="n">NemotronDiarization</span><span class="p">,</span>
@@ -204,6 +212,9 @@
 <span class="sd">            * *typhoon_asr_edge_streaming* / *typhoon-asr-edge-streaming* (INT8) / *typhoon_asr_edge_streaming_int4* (INT4) / *typhoon_asr_edge_streaming_fp32* / *pythainlp/pythaiasr-typhoon-asr-edge-streaming-onnx* (FP32) - Typhoon ASR Edge Streaming FastConformer TDT+CTC ONNX models</span>
 <span class="sd">            * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models</span>
 <span class="sd">            * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models</span>
+<span class="sd">            * *visai_openspeech_offline* (FP32/INT8/INT4, decoder or `*_ctc*`) - VISAI OpenSpeech Offline Flash Preview ONNX models</span>
+<span class="sd">            * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models</span>
+<span class="sd">            * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline &amp; streaming with syllable timestamps)</span>
 <span class="sd">            * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
 <span class="sd">            * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])</span>
 <span class="sd">            * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])</span>
@@ -298,6 +309,21 @@
             <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx"</span><span class="p">,</span>
             <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8"</span><span class="p">,</span>
             <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr"</span><span class="p">,</span>
+            <span class="s2">"poopeyasr"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_50m"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-50m"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_fp32"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-fp32"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_int8"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-int8"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_int4"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-int4"</span><span class="p">,</span>
+            <span class="s2">"paxalabs/paxa-poopeyasr-50m"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int4"</span><span class="p">,</span>
         <span class="p">]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">whisper_models</span> <span class="o">=</span> <span class="p">[</span>
             <span class="s2">"biodatlab/whisper-small-th-combined"</span><span class="p">,</span>
@@ -375,6 +401,23 @@
             <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int8"</span><span class="p">,</span>
             <span class="s2">"pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx-int4"</span><span class="p">,</span>
         <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">paxa_poopeyasr_models</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="s2">"paxa_poopeyasr"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr"</span><span class="p">,</span>
+            <span class="s2">"poopeyasr"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_50m"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-50m"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_fp32"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-fp32"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_int8"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-int8"</span><span class="p">,</span>
+            <span class="s2">"paxa_poopeyasr_int4"</span><span class="p">,</span>
+            <span class="s2">"paxa-poopeyasr-int4"</span><span class="p">,</span>
+            <span class="s2">"paxalabs/paxa-poopeyasr-50m"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int8"</span><span class="p">,</span>
+            <span class="s2">"pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int4"</span><span class="p">,</span>
+        <span class="p">]</span>
         <span class="k">assert</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">support_model</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"Model </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="si">}</span><span class="s2"> is not in supported models: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">support_model</span><span class="si">}</span><span class="s2">"</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">lm</span> <span class="o">=</span> <span class="n">lm</span>
 
@@ -382,6 +425,7 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">is_typhoon_edge</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">typhoon_edge_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_visai_offline</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">visai_offline_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_visai_streaming</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">visai_streaming_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_paxa_poopeyasr</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">paxa_poopeyasr_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_nemotron</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">nemotron_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_lomasub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">lomasub_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_whisper</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">whisper_models</span>
@@ -448,6 +492,18 @@
             <span class="k">else</span><span class="p">:</span>
                 <span class="n">prec</span> <span class="o">=</span> <span class="s2">"fp32"</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">VisaiOpenSpeechStreaming</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_paxa_poopeyasr</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="k">if</span> <span class="s2">"int4"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int4"</span>
+            <span class="k">elif</span> <span class="s2">"int8"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"int8"</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">prec</span> <span class="o">=</span> <span class="s2">"fp32"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">PaxaPoopeyASR</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="n">prec</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
             <span class="k">return</span>
 
@@ -552,6 +608,13 @@
             <span class="p">)</span>
 
         <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_visai_offline"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_visai_streaming"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_paxa_poopeyasr"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
                 <span class="n">data</span><span class="p">,</span>
                 <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
@@ -731,6 +794,9 @@
 <span class="sd">        * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model</span>
 <span class="sd">        * *typhoon_nemotron_asr* / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-int4-onnx* (INT4) / *wannaphong/typhoon-asr-streaming-nemotron-0.6b-fp32-onnx* (FP32) - Typhoon Nemotron 3.5 Streaming ASR ONNX models</span>
 <span class="sd">        * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models</span>
+<span class="sd">        * *visai_openspeech_offline* (FP32/INT8/INT4, decoder or `*_ctc*`) - VISAI OpenSpeech Offline Flash Preview ONNX models</span>
+<span class="sd">        * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models</span>
+<span class="sd">        * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline &amp; streaming with syllable timestamps)</span>
 <span class="sd">        * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
 <span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])</span>
 <span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])</span>
@@ -868,6 +934,8 @@
 <span class="sd">        * *typhoon_asr* / *typhoon-asr-realtime* (default) - Typhoon FastConformer RNN-T ONNX model (recommended for streaming)</span>
 <span class="sd">        * *typhoon_nemotron_asr* / *typhoon-nemotron-asr* - Typhoon Nemotron 3.5 Streaming ASR ONNX model</span>
 <span class="sd">        * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models</span>
+<span class="sd">        * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models</span>
+<span class="sd">        * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, 0.64s chunk streaming)</span>
 <span class="sd">        * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
 <span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])</span>
 <span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])</span>
@@ -902,6 +970,8 @@
     <span class="k">if</span> <span class="n">chunk_duration</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_visai_streaming"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
             <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">0.40</span>
+        <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_paxa_poopeyasr"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">0.64</span>
         <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_nemotron"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
             <span class="n">chunk_duration</span> <span class="o">=</span> <span class="mf">0.56</span>
         <span class="k">elif</span> <span class="n">_model</span><span class="o">.</span><span class="n">is_typhoon</span><span class="p">:</span>
@@ -927,6 +997,8 @@
         <span class="p">)</span>
     <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_visai_streaming"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
         <span class="n">streamer</span> <span class="o">=</span> <span class="n">_model</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">create_stream</span><span class="p">()</span>
+    <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">_model</span><span class="p">,</span> <span class="s2">"is_paxa_poopeyasr"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+        <span class="n">streamer</span> <span class="o">=</span> <span class="n">_model</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">stream</span><span class="p">()</span>
 
 
     <span class="c1"># Initialize PyAudio</span>
@@ -1020,6 +1092,10 @@
     <span class="s2">"VisaiOpenSpeechStreaming"</span><span class="p">,</span>
     <span class="s2">"VisaiOpenSpeechStreamingASR"</span><span class="p">,</span>
     <span class="s2">"VisaiStreamingSession"</span><span class="p">,</span>
+    <span class="s2">"PaxaPoopeyASR"</span><span class="p">,</span>
+    <span class="s2">"PaxaPoopeyASR50M"</span><span class="p">,</span>
+    <span class="s2">"PoopeyASR"</span><span class="p">,</span>
+    <span class="s2">"PaxaPoopeyStream"</span><span class="p">,</span>
     <span class="s2">"RealtimeStreamASR"</span><span class="p">,</span>
     <span class="s2">"StreamingTranscriber"</span><span class="p">,</span>
     <span class="s2">"NemotronStreamingASR"</span><span class="p">,</span>
@@ -1053,6 +1129,7 @@
     <span class="s2">"get_visai_openspeech_offline_model_files"</span><span class="p">,</span>
     <span class="s2">"get_visai_openspeech_streaming_model_files"</span><span class="p">,</span>
     <span class="s2">"get_visai_openspeech_align_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_paxa_poopeyasr_model_files"</span><span class="p">,</span>
     <span class="s2">"download_file"</span><span class="p">,</span>
 <span class="p">]</span>
 

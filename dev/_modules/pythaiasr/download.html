@@ -5,14 +5,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pythaiasr.download &mdash; PyThaiASR a90b69c documentation</title>
+  <title>pythaiasr.download &mdash; PyThaiASR 0661678 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
 
   
       <script src="../../_static/jquery.js?v=5d32c60e"></script>
       <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../../_static/documentation_options.js?v=f7d67633"></script>
+      <script src="../../_static/documentation_options.js?v=f46e81ef"></script>
       <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/js/theme.js"></script>
@@ -317,6 +317,40 @@
 <span class="n">DEFAULT_VISAI_STREAMING_URLS_INT8</span> <span class="o">=</span> <span class="n">_build_visai_streaming_urls</span><span class="p">(</span><span class="n">_VISAI_STREAMING_QUANT_BASE</span><span class="p">,</span> <span class="s2">"int8"</span><span class="p">)</span>
 <span class="n">DEFAULT_VISAI_STREAMING_URLS_INT4</span> <span class="o">=</span> <span class="n">_build_visai_streaming_urls</span><span class="p">(</span><span class="n">_VISAI_STREAMING_QUANT_BASE</span><span class="p">,</span> <span class="s2">"int4"</span><span class="p">)</span>
 <span class="n">DEFAULT_VISAI_STREAMING_URLS</span> <span class="o">=</span> <span class="n">DEFAULT_VISAI_STREAMING_URLS_FP32</span>
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># Paxa PoopeyASR 50M ONNX Models (FP32, INT8, INT4)</span>
+<span class="c1"># ==============================================================================</span>
+
+<span class="n">_PAXA_POOPEYASR_BASE</span> <span class="o">=</span> <span class="s2">"https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx/resolve/main"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_build_paxa_poopeyasr_urls</span><span class="p">(</span><span class="n">base_url</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">precision</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="s2">"front"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">base_url</span><span class="si">}</span><span class="s2">/front.fp32.onnx"</span><span class="p">,</span>
+        <span class="s2">"pos"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">base_url</span><span class="si">}</span><span class="s2">/pos.fp32.onnx"</span><span class="p">,</span>
+        <span class="s2">"cut"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">base_url</span><span class="si">}</span><span class="s2">/cut.fp32.onnx"</span><span class="p">,</span>
+        <span class="s2">"frame_encoder"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">base_url</span><span class="si">}</span><span class="s2">/frame_encoder.</span><span class="si">{</span><span class="n">precision</span><span class="si">}</span><span class="s2">.onnx"</span><span class="p">,</span>
+        <span class="s2">"syllable_reader"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">base_url</span><span class="si">}</span><span class="s2">/syllable_reader.</span><span class="si">{</span><span class="n">precision</span><span class="si">}</span><span class="s2">.onnx"</span><span class="p">,</span>
+        <span class="s2">"config"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">base_url</span><span class="si">}</span><span class="s2">/config.json"</span><span class="p">,</span>
+    <span class="p">}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_build_paxa_poopeyasr_filenames</span><span class="p">(</span><span class="n">precision</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+    <span class="k">return</span> <span class="p">{</span>
+        <span class="s2">"front"</span><span class="p">:</span> <span class="s2">"front.fp32.onnx"</span><span class="p">,</span>
+        <span class="s2">"pos"</span><span class="p">:</span> <span class="s2">"pos.fp32.onnx"</span><span class="p">,</span>
+        <span class="s2">"cut"</span><span class="p">:</span> <span class="s2">"cut.fp32.onnx"</span><span class="p">,</span>
+        <span class="s2">"frame_encoder"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"frame_encoder.</span><span class="si">{</span><span class="n">precision</span><span class="si">}</span><span class="s2">.onnx"</span><span class="p">,</span>
+        <span class="s2">"syllable_reader"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"syllable_reader.</span><span class="si">{</span><span class="n">precision</span><span class="si">}</span><span class="s2">.onnx"</span><span class="p">,</span>
+        <span class="s2">"config"</span><span class="p">:</span> <span class="s2">"config.json"</span><span class="p">,</span>
+    <span class="p">}</span>
+
+
+<span class="n">DEFAULT_PAXA_POOPEYASR_URLS_FP32</span> <span class="o">=</span> <span class="n">_build_paxa_poopeyasr_urls</span><span class="p">(</span><span class="n">_PAXA_POOPEYASR_BASE</span><span class="p">,</span> <span class="s2">"fp32"</span><span class="p">)</span>
+<span class="n">DEFAULT_PAXA_POOPEYASR_URLS_INT8</span> <span class="o">=</span> <span class="n">_build_paxa_poopeyasr_urls</span><span class="p">(</span><span class="n">_PAXA_POOPEYASR_BASE</span><span class="p">,</span> <span class="s2">"int8"</span><span class="p">)</span>
+<span class="n">DEFAULT_PAXA_POOPEYASR_URLS_INT4</span> <span class="o">=</span> <span class="n">_build_paxa_poopeyasr_urls</span><span class="p">(</span><span class="n">_PAXA_POOPEYASR_BASE</span><span class="p">,</span> <span class="s2">"int4"</span><span class="p">)</span>
+<span class="n">DEFAULT_PAXA_POOPEYASR_URLS</span> <span class="o">=</span> <span class="n">DEFAULT_PAXA_POOPEYASR_URLS_FP32</span>
 
 
 
@@ -1553,6 +1587,45 @@
             <span class="s2">"it was not installed"</span>
         <span class="p">)</span>
     <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">dest</span><span class="si">}</span><span class="s2">: no copy of the pinned CTC head (SHA-256 </span><span class="si">{</span><span class="n">VISAI_CTC_LP_SHA256</span><span class="si">}</span><span class="s2">) is available"</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="get_paxa_poopeyasr_model_files">
+<a class="viewcode-back" href="../../index.html#pythaiasr.get_paxa_poopeyasr_model_files">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">get_paxa_poopeyasr_model_files</span><span class="p">(</span>
+    <span class="n">precision</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"fp32"</span><span class="p">,</span>
+    <span class="n">model_dir</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">urls</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Ensure Paxa PoopeyASR 50M ONNX model files exist locally and return their paths.</span>
+
+<span class="sd">    :param str precision: "fp32", "int8", or "int4"</span>
+<span class="sd">    :param Optional[str] model_dir: Directory to store/load model files</span>
+<span class="sd">    :param Optional[Dict[str, str]] urls: Optional override for download URLs</span>
+<span class="sd">    :return: Dictionary mapping component keys to local file paths</span>
+<span class="sd">    """</span>
+    <span class="n">prec</span> <span class="o">=</span> <span class="n">precision</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">prec</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"fp32"</span><span class="p">,</span> <span class="s2">"int8"</span><span class="p">,</span> <span class="s2">"int4"</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unsupported precision </span><span class="si">{</span><span class="n">precision</span><span class="si">!r}</span><span class="s2">; expected 'fp32', 'int8', or 'int4'"</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">model_dir</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">model_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">get_pythaiasr_path</span><span class="p">(),</span> <span class="s2">"paxa-poopeyasr-50m-onnx"</span><span class="p">)</span>
+    <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">urls</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">prec</span> <span class="o">==</span> <span class="s2">"int4"</span><span class="p">:</span>
+            <span class="n">urls</span> <span class="o">=</span> <span class="n">DEFAULT_PAXA_POOPEYASR_URLS_INT4</span>
+        <span class="k">elif</span> <span class="n">prec</span> <span class="o">==</span> <span class="s2">"int8"</span><span class="p">:</span>
+            <span class="n">urls</span> <span class="o">=</span> <span class="n">DEFAULT_PAXA_POOPEYASR_URLS_INT8</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">urls</span> <span class="o">=</span> <span class="n">DEFAULT_PAXA_POOPEYASR_URLS_FP32</span>
+
+    <span class="n">filenames</span> <span class="o">=</span> <span class="n">_build_paxa_poopeyasr_filenames</span><span class="p">(</span><span class="n">prec</span><span class="p">)</span>
+    <span class="n">paths</span> <span class="o">=</span> <span class="p">{</span><span class="n">key</span><span class="p">:</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="n">fname</span><span class="p">)</span> <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">fname</span> <span class="ow">in</span> <span class="n">filenames</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+    <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">dest</span> <span class="ow">in</span> <span class="n">paths</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">dest</span><span class="p">)</span> <span class="ow">and</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">urls</span><span class="p">:</span>
+            <span class="n">download_file</span><span class="p">(</span><span class="n">urls</span><span class="p">[</span><span class="n">key</span><span class="p">],</span> <span class="n">dest</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">paths</span></div>
+
 </pre></div>
 
            </div>
