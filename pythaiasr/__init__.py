@@ -2,6 +2,7 @@
 import os
 import sys
 import logging
+import threading
 from typing import Optional, Union
 
 try:
@@ -666,6 +667,18 @@ def asr(
     )
 
 
+_align_engines = {}  # (model, device) -> align-only VisaiOpenSpeechOffline, separate from asr()'s model
+_align_lock = threading.Lock()
+
+
+def _align_precision(model: str) -> str:
+    if "int4" in model:
+        return "int4"
+    if "int8" in model:
+        return "int8"
+    return "fp32"
+
+
 def align(
     data: Union[str, np.ndarray],
     text: str,
@@ -678,15 +691,17 @@ def align(
     """
     Forced alignment: given audio and its transcript, find when each word and character is spoken.
 
-    The transcript is split into the model's tokens, the audio is encoded in the same windows as a transcription
-    (up to 30 s each, cut at pauses), and one CTC Viterbi path over all windows places every token in order.
-    Alignment uses the VISAI OpenSpeech offline model (its encoder and CTC head); the streaming model is not used.
-    It needs the `sentencepiece` package and downloads the CTC log-probability graph (`ctc_lp.fp32.onnx`, 65 MB)
-    on first use.
+    The transcript is split into the model's tokens, the audio is cut into windows the way the VISAI OpenSpeech
+    inference server cuts them (up to 30 s each, cut at pauses), and one CTC Viterbi path over all windows places
+    every token in order. Alignment uses the VISAI OpenSpeech offline model's full encoder and CTC head only (no
+    attention decoder, no CTC-only encoder; the streaming model is not used), loaded on the first call and kept per
+    (model, device), separately from `asr`. It needs `pip install pythaiasr[align]` (sentencepiece, protobuf) and
+    downloads the CTC log-probability graph (`ctc_lp.fp32.onnx`, 65 MB) on first use. Thread-safe.
 
     :param Union[str, np.ndarray] data: path of sound file or numpy array of the voice
     :param str text: the transcript of the audio
-    :param str model: a VISAI OpenSpeech offline model name (default: "visai-openspeech-offline")
+    :param str model: a VISAI OpenSpeech offline model name (default: "visai-openspeech-offline"); the precision
+        (FP32, INT8, INT4) of the name selects the encoder, the CTC head is FP32
     :param int sampling_rate: The sample rate of `data` when it is an array
     :param levels: any of "word", "char", "token" (tuple / list, or a comma separated string)
     :param bool punct: align punctuation and symbols as written (default False: they are returned as
@@ -695,8 +710,8 @@ def align(
     :return: dict with `ok`, `frame_seconds`, `windows`, `score`, `tokens_aligned`, `tokens_unaligned` and, per
         level, `words` / `chars` / `tokens` lists (times in seconds from the start of the audio)
     :rtype: dict
-    :raises AlignError: the transcript is empty, has more tokens than the audio has frames, or is too long to
-        align in one pass
+    :raises AlignError: the transcript or audio is empty, the transcript has more tokens than the audio has frames,
+        has no alignment on this audio, or is too long to align in one pass
 
     **Example:**
         .. code-block:: python
@@ -711,18 +726,26 @@ def align(
         raise ValueError(
             f"align supports the VISAI OpenSpeech offline models {list(VISAI_OFFLINE_MODELS)}, not {model!r}"
         )
-    global _model, _model_name
-    if model != _model_name or _model is None:
-        _model = ASR(model, device=device)
-        _model_name = model
+    # Cheap checks before any model file is loaded or downloaded
+    from pythaiasr.visai_openspeech import _align_levels, _prepare_audio, _require_align_deps
 
-    return _model.model.align(
-        data,
-        text,
-        sampling_rate=sampling_rate,
-        levels=levels,
-        punct=punct,
-    )
+    levels = _align_levels(levels)
+    _require_align_deps()
+    if not isinstance(text, str) or not text.strip():
+        raise AlignError("the transcript is empty")
+    audio = _prepare_audio(data, sampling_rate=sampling_rate, target_sr=16_000)
+    if len(audio) == 0:
+        raise AlignError("the audio is empty")
+
+    dev = device if device is not None else "auto"
+    key = (model, dev)
+    with _align_lock:  # one engine per (model, device); the local reference stays valid for this call
+        engine = _align_engines.get(key)
+        if engine is None:
+            engine = VisaiOpenSpeechOffline(device=dev, precision=_align_precision(model), mode="align")
+            _align_engines[key] = engine
+
+    return engine.align(audio, text, sampling_rate=16_000, levels=levels, punct=punct)
 
 
 def stream_asr(

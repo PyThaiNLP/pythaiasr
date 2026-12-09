@@ -1,14 +1,20 @@
 # -*- coding: utf-8 -*-
 import json
 import os
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 
+import pythaiasr
 from pythaiasr import AlignError, VisaiOpenSpeechOffline, align, get_pythaiasr_path
 from pythaiasr import visai_align as al
+from pythaiasr import visai_window
+from pythaiasr.download import VISAI_CTC_IDS_SHA256, download_file
 from pythaiasr.visai_openspeech import _align_levels
 
 TEST_WAV_FILE = os.path.join(os.path.dirname(__file__), "test.wav")
@@ -147,6 +153,45 @@ class TestViterbi(unittest.TestCase):
         self.assertFalse(ok)
 
 
+class TestWindowParity(unittest.TestCase):
+    """visai_window is the inference server's long-form windower; the expected cuts below were computed with the
+    server's own speech_server.audio.windows on the same signals."""
+
+    @staticmethod
+    def _signal(spec):
+        parts = []
+        for sec, loud in spec:
+            n = int(round(sec * 16000))
+            t = np.arange(n) / 16000
+            if loud:
+                env = 0.6 + 0.4 * np.sin(2 * np.pi * 3 * t)
+                parts.append((0.3 * env * np.sin(2 * np.pi * 220 * t)).astype(np.float32))
+            else:
+                parts.append(np.zeros(n, np.float32))
+        return np.concatenate(parts)
+
+    def test_tail_recut(self):
+        # 31.2 s: the first cut falls in the trailing silence (about 28 s), the 3 s tail does not fit with the
+        # previous window, so the two are re-cut near their middle (15.65 s), as the server does
+        x = self._signal([(5, 1), (0.3, 0), (5, 1), (0.3, 0), (5, 1), (0.3, 0), (5, 1), (0.3, 0), (4, 1), (6, 0)])
+        self.assertEqual(visai_window.windows(x, 30.0, 20.0), [(0, 250400), (250400, 499200)])
+        w = visai_window.Windower(30.0, 20.0)
+        list(w.feed(x))
+        list(w.flush())
+        self.assertEqual(w.stats["tail_recut"], 1)
+
+    def test_multi_window(self):
+        spec = [(12, 1), (0.8, 0)] * 5 + [(10.8, 1)]
+        x = self._signal(spec)
+        self.assertEqual(visai_window.windows(x, 30.0, 20.0), [(0, 403040), (403040, 812640), (812640, 1196800)])
+        x2 = self._signal([(20.5, 1), (1, 0), (25, 1), (1, 0), (2.5, 1)])
+        self.assertEqual(visai_window.windows(x2, 30.0, 20.0), [(0, 335840), (335840, 800000)])
+
+    def test_short_and_empty(self):
+        self.assertEqual(visai_window.windows(np.zeros(16000, np.float32)), [(0, 16000)])
+        self.assertEqual(visai_window.windows(np.zeros(0, np.float32)), [])
+
+
 # Engine-level tests with mocked ONNX sessions (no model download): a vocabulary of a blank row and 3 tokens.
 _IDS = {"▁hello": 900, "▁world": 901, "▁again": 902}
 
@@ -169,44 +214,79 @@ class _SPWithIds(FakeSP):
         self.index = dict(_IDS)
 
 
-class TestEngineAlignMocked(unittest.TestCase):
-    def _engine(self, path):
-        """An offline engine whose encoder gives one frame per 80 ms and whose CTC head follows `path`."""
-        tmpdir = self._tmp.name
-        sp_stub = MagicMock()
-        sp_stub._sp = _SPWithIds()
-        sp_stub.vocab_size = sp_stub._sp.get_piece_size()
-        sp_stub.id_to_piece.side_effect = sp_stub._sp.id_to_piece
-        with patch("pythaiasr.visai_openspeech._make_ort_session", return_value=MagicMock()), patch(
-            "pythaiasr.visai_openspeech.SentencePieceDecoder", return_value=sp_stub
-        ):
-            eng = VisaiOpenSpeechOffline(model_dir=tmpdir, precision="int4", mode="ctc", device="cpu")
-        lp_full = _lp(path, 4)
+def _sp_stub():
+    stub = MagicMock()
+    stub._sp = _SPWithIds()
+    stub.vocab_size = stub._sp.get_piece_size()
+    stub.id_to_piece.side_effect = stub._sp.id_to_piece
+    return stub
 
-        def enc_run(names, feeds):
-            n = int(feeds["audio_lens"][0]) // 1280
-            return [np.zeros((1, n, 4), np.float32), np.array([n], np.int64)]
 
-        eng.enc_sess = MagicMock()
-        eng.enc_sess.run.side_effect = enc_run
-        eng.ctc_lp_sess = MagicMock()
-        eng.ctc_lp_sess.run.side_effect = lambda names, feeds: [lp_full[None, : feeds["enc"].shape[1]]]
-        return eng
+def _session(rows=4):
+    """A mock ONNX session whose first output has `rows` columns (what _check_ctc_head reads)."""
+    sess = MagicMock()
+    out = MagicMock()
+    out.shape = ["B", "T", rows]
+    sess.get_outputs.return_value = [out]
+    return sess
+
+
+class _MockedEngineCase(unittest.TestCase):
+    """A temp model folder with spec.json and an empty tokenizer (the SentencePiece is stubbed); the dependency check
+    is patched so these tests run without sentencepiece / protobuf installed."""
+
+    files = ("spec.json", "tokenizer.model")
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         with open(os.path.join(self._tmp.name, "spec.json"), "w", encoding="utf-8") as f:
             json.dump(_engine_spec(), f)
-        for name in ("tokenizer.model", "encoder5_ctc.int4.onnx"):
-            open(os.path.join(self._tmp.name, name), "wb").close()
+        for name in self.files:
+            if name != "spec.json":
+                open(os.path.join(self._tmp.name, name), "wb").close()
+        self._deps = patch("pythaiasr.visai_openspeech._require_align_deps")
+        self._deps.start()
 
     def tearDown(self):
+        self._deps.stop()
         self._tmp.cleanup()
+
+    def _build(self, mode="align", precision="int4"):
+        with patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=lambda *a, **k: _session()), patch(
+            "pythaiasr.visai_openspeech.SentencePieceDecoder", return_value=_sp_stub()
+        ):
+            return VisaiOpenSpeechOffline(model_dir=self._tmp.name, precision=precision, mode=mode, device="cpu")
+
+
+class TestEngineAlignMocked(_MockedEngineCase):
+    def _engine(self, path):
+        """An align-only engine whose encoder gives one frame per 80 ms of audio and whose CTC head follows `path`
+        (indexed by absolute frame: the audio's sample values carry the frame index)."""
+        eng = self._build()
+        lp_full = _lp(path, 4)
+
+        def enc_run(names, feeds):
+            audio = feeds["audio"][0]
+            n = int(feeds["audio_lens"][0]) // 1280
+            enc = np.zeros((1, n, 4), np.float32)
+            enc[0, :, 0] = np.rint(audio[np.arange(n) * 1280] * 1e4)
+            return [enc, np.array([n], np.int64)]
+
+        eng.enc_sess = MagicMock()
+        eng.enc_sess.run.side_effect = enc_run
+        eng.ctc_lp_sess = MagicMock()
+        eng.ctc_lp_sess.run.side_effect = lambda names, feeds: [lp_full[feeds["enc"][0, :, 0].astype(int)][None]]
+        return eng
+
+    @staticmethod
+    def _audio(n_frames):
+        """Audio whose value at each sample is its frame index / 1e4 (a slow ramp the mocked encoder decodes)."""
+        return ((np.arange(n_frames * 1280) // 1280) / 1e4).astype(np.float32)
 
     def test_align_known_path(self):
         # 8 frames (0.64 s): blank, hello, hello, blank, blank, world, blank, blank
         eng = self._engine([0, 1, 1, 0, 0, 2, 0, 0])
-        res = eng.align(np.zeros(8 * 1280, np.float32), "hello world", levels="word,char,token")
+        res = eng.align(self._audio(8), "hello world", levels="word,char,token")
         self.assertTrue(res["ok"])
         self.assertEqual(res["windows"], 1)
         self.assertEqual(res["tokens_aligned"], 2)
@@ -216,61 +296,300 @@ class TestEngineAlignMocked(unittest.TestCase):
         self.assertAlmostEqual(res["score"], 0.9, places=3)
         self.assertEqual(len(res["chars"]), 10)
 
+    def test_align_two_windows(self):
+        # 500 frames (40 s) cut into two windows; "hello" at frame 5, "world" at frame 450 (in the second window)
+        path = [0] * 500
+        path[5], path[450] = 1, 2
+        eng = self._engine(path)
+        x = self._audio(500)
+        cuts = visai_window.windows(x, 30.0, 20.0)
+        self.assertEqual(len(cuts), 2)
+        res = eng.align(x, "hello world", levels=("word", "token"))
+        self.assertEqual(res["windows"], 2)
+        hello, world = res["words"]
+        self.assertAlmostEqual(hello["start"], 0.4, places=2)
+        self.assertLess(abs(world["start"] - 36.0), 0.1)  # frame 450 x 80 ms, within a frame of the window offset
+        self.assertLessEqual(hello["end"], world["start"])
+
     def test_align_punctuation_on_and_off(self):
         eng = self._engine([0, 1, 1, 0, 0, 2, 0, 0])
-        audio = np.zeros(8 * 1280, np.float32)
+        audio = self._audio(8)
         res = eng.align(audio, "hello, world!")
-        commas = [c for c in res["chars"] if c["char"] in ",!"]
-        self.assertEqual(len(commas), 2)
-        self.assertTrue(all(not c["aligned"] and c["start"] == c["end"] for c in commas))
+        marks = [c for c in res["chars"] if c["char"] in ",!"]
+        self.assertEqual(len(marks), 2)
+        self.assertTrue(all(not c["aligned"] and c["start"] == c["end"] for c in marks))
         self.assertEqual([w["text"] for w in res["words"]], ["hello,", "world!"])
+        self.assertEqual(res["tokens_unaligned"], 0)  # punctuation is stripped before tokenization
         # punct=True: "," and "!" are byte tokens with no CTC row in this vocabulary, so they stay unaligned
         res_p = eng.align(audio, "hello, world!", punct=True, levels=("token",))
-        self.assertEqual(res_p["tokens_aligned"], 2)
+        self.assertEqual((res_p["tokens_aligned"], res_p["tokens_unaligned"]), (2, 2))
         self.assertEqual(set(res_p), {"ok", "frame_seconds", "windows", "score", "tokens_aligned",
                                       "tokens_unaligned", "tokens"})
 
     def test_align_errors(self):
         eng = self._engine([0, 1, 0, 2, 0])
-        audio = np.zeros(5 * 1280, np.float32)
+        audio = self._audio(5)
         with self.assertRaises(AlignError):
             eng.align(audio, "   ")
         with self.assertRaises(AlignError):
             eng.align(audio, "?!")
+        with self.assertRaisesRegex(AlignError, "audio is empty"):
+            eng.align(np.zeros(0, np.float32), "hello")
         with self.assertRaisesRegex(AlignError, "needs at least"):
-            # 6 tokens need 6 frames; the audio has 5 (impossible alignment)
-            eng.align(audio, "hello world again hello world again")
+            # 9 tokens need 9 frames; the audio has 5 (impossible alignment)
+            eng.align(audio, " ".join(["hello world again"] * 3))
         eng.align_max_mb = 1e-6
         with self.assertRaisesRegex(AlignError, "too long to align"):
             eng.align(audio, "hello world")
 
-    def test_top_level_rejects_other_models(self):
+
+class TestAlignNoDownloadOnError(_MockedEngineCase):
+    """Every error found by the cheap checks is raised before any graph is loaded or downloaded."""
+
+    def test_engine_errors_never_load_or_download(self):
+        eng = self._build()  # align mode: spec + tokenizer only
+        self.assertIsNone(eng.enc_sess)
+        self.assertIsNone(eng.ctc_lp_sess)
+        audio = np.zeros(5 * 1280, np.float32)
+        with patch("pythaiasr.download.download_file") as dl, patch(
+            "pythaiasr.visai_openspeech._make_ort_session"
+        ) as mk:
+            for text in ("", "?!", " ".join(["hello world again"] * 3)):
+                with self.assertRaises(AlignError):
+                    eng.align(audio, text)
+            with self.assertRaises(AlignError):
+                eng.align(np.zeros(0, np.float32), "hello")
+            eng.align_max_mb = 1e-6
+            with self.assertRaisesRegex(AlignError, "too long"):
+                eng.align(audio, "hello world")
+            dl.assert_not_called()
+            mk.assert_not_called()
+        self.assertIsNone(eng.enc_sess)
+        self.assertIsNone(eng.ctc_lp_sess)
+
+    def test_top_level_errors_never_construct_or_download(self):
+        with patch("pythaiasr.download.download_file") as dl, patch("pythaiasr.VisaiOpenSpeechOffline") as ctor:
+            with self.assertRaises(AlignError):
+                align(np.zeros(16000, np.float32), "  ")
+            with self.assertRaises(AlignError):
+                align(np.zeros(0, np.float32), "สวัสดี")
+            with self.assertRaises(ValueError):
+                align(np.zeros(16000, np.float32), "สวัสดี", model="visai_openspeech_streaming")
+            dl.assert_not_called()
+            ctor.assert_not_called()
+
+
+class TestAlignDependencies(unittest.TestCase):
+    def test_missing_sentencepiece_or_protobuf(self):
+        from pythaiasr.visai_openspeech import _require_align_deps
+
+        for mod in ("sentencepiece", "google.protobuf"):
+            with patch.dict(sys.modules, {mod: None}), patch("pythaiasr.download.download_file") as dl, patch(
+                "pythaiasr.VisaiOpenSpeechOffline"
+            ) as ctor:
+                with self.assertRaisesRegex(ImportError, r"pythaiasr\[align\]"):
+                    _require_align_deps()
+                with self.assertRaisesRegex(ImportError, r"pythaiasr\[align\]"):
+                    align(np.zeros(16000, np.float32), "สวัสดี")
+                dl.assert_not_called()
+                ctor.assert_not_called()
+
+
+class TestInitAlign(_MockedEngineCase):
+    files = ("spec.json", "tokenizer.model", "encoder5_ctc.int4.onnx", "encoder5.int4.onnx", "cross_kv3.int4.onnx",
+             "dec_prefill_argmax.int4.onnx", "dec_lean_argmax.int4.onnx")
+
+    def _init(self, eng, rows=4):
+        made = []
+
+        def fake_files(model_dir=None, precision="fp32", urls=None, keys=()):
+            return {k: os.path.join(model_dir, f"{k}.onnx") for k in keys}
+
+        def fake_session(path, **kw):
+            made.append(os.path.basename(path))
+            return _session(rows)
+
+        with patch("pythaiasr.visai_openspeech.get_visai_openspeech_align_model_files", side_effect=fake_files) as gf, \
+                patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=fake_session):
+            eng._init_align()
+        return gf, made
+
+    def test_decoder_mode_reuses_its_encoder(self):
+        eng = self._build(mode="decoder")
+        enc = eng.enc_sess
+        gf, made = self._init(eng)
+        self.assertEqual(gf.call_args.kwargs["keys"], ("ctc_lp",))
+        self.assertEqual(made, ["ctc_lp.onnx"])
+        self.assertIs(eng.enc_sess, enc)
+
+    def test_ctc_mode_loads_the_full_encoder_not_the_ctc_only_one(self):
+        eng = self._build(mode="ctc")
+        ctc_only = eng.enc_ctc_sess
+        self.assertIsNone(eng.enc_sess)
+        gf, made = self._init(eng)
+        self.assertEqual(gf.call_args.kwargs["keys"], ("encoder", "ctc_lp"))
+        self.assertEqual(sorted(made), ["ctc_lp.onnx", "encoder.onnx"])
+        self.assertIs(eng.enc_ctc_sess, ctc_only)
+        self.assertIsNotNone(eng.enc_sess)
+
+    def test_align_mode_loads_only_encoder_and_ctc_head(self):
+        with patch("pythaiasr.visai_openspeech._make_ort_session") as mk, patch(
+            "pythaiasr.visai_openspeech.SentencePieceDecoder", return_value=_sp_stub()
+        ):
+            eng = VisaiOpenSpeechOffline(model_dir=self._tmp.name, precision="int4", mode="align", device="cpu")
+            mk.assert_not_called()
+        self.assertTrue(all(x is None for x in (eng.enc_sess, eng.enc_ctc_sess, eng.cross_sess, eng.prefill_sess,
+                                                 eng.step_sess)))
         with self.assertRaises(ValueError):
-            align(np.zeros(16000, np.float32), "สวัสดี", model="visai_openspeech_streaming")
+            eng.transcribe(np.zeros(16000, np.float32))
+        _, made = self._init(eng)
+        self.assertEqual(sorted(made), ["ctc_lp.onnx", "encoder.onnx"])
+
+    def test_ctc_head_rows_must_match_spec(self):
+        eng = self._build()
+        with self.assertRaisesRegex(RuntimeError, "different model versions"):
+            self._init(eng, rows=5)
+        self.assertIsNone(eng.ctc_lp_sess)
+
+    def test_pinned_head_needs_the_pinned_vocabulary(self):
+        eng = self._build()
+        with patch("pythaiasr.visai_openspeech._sha256_file",
+                   return_value=pythaiasr.download.VISAI_CTC_LP_SHA256), patch("os.path.exists", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "pinned CTC head"):
+                self._init(eng)
+        self.assertNotEqual(VISAI_CTC_IDS_SHA256, "")
+
+    def test_concurrent_first_calls_load_once(self):
+        eng = self._build()
+        made, lock = [], threading.Lock()
+
+        def slow_session(path, **kw):
+            time.sleep(0.05)
+            with lock:
+                made.append(os.path.basename(path))
+            return _session()
+
+        def fake_files(model_dir=None, precision="fp32", urls=None, keys=()):
+            return {k: os.path.join(model_dir, f"{k}.onnx") for k in keys}
+
+        with patch("pythaiasr.visai_openspeech.get_visai_openspeech_align_model_files", side_effect=fake_files), \
+                patch("pythaiasr.visai_openspeech._make_ort_session", side_effect=slow_session):
+            threads = [threading.Thread(target=eng._init_align) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(sorted(made), ["ctc_lp.onnx", "encoder.onnx"])
+
+
+class TestAlignCacheConcurrency(unittest.TestCase):
+    def test_one_engine_per_model_and_device_separate_from_asr(self):
+        built, lock = [], threading.Lock()
+
+        class FakeEngine:
+            def __init__(self, device, precision, mode):
+                time.sleep(0.05)
+                with lock:
+                    built.append((device, precision, mode))
+                self.key = (device, precision)
+
+            def align(self, audio, text, **kw):
+                return {"engine": self.key, "text": text}
+
+        saved = (pythaiasr._model, pythaiasr._model_name, dict(pythaiasr._align_engines))
+        pythaiasr._align_engines.clear()
+        sentinel = object()
+        pythaiasr._model = sentinel
+        results = []
+        try:
+            with patch("pythaiasr.VisaiOpenSpeechOffline", FakeEngine), patch(
+                "pythaiasr.visai_openspeech._require_align_deps"
+            ):
+                def run(model, device):
+                    r = align(np.ones(1600, np.float32), "สวัสดี", model=model, device=device)
+                    with lock:
+                        results.append(r["engine"])
+
+                jobs = [("visai-openspeech-offline", "cpu")] * 6 + [("visai_openspeech_offline_int8", "cpu")] * 3 + \
+                    [("visai-openspeech-offline", "cuda")] * 3
+                threads = [threading.Thread(target=run, args=j) for j in jobs]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+            self.assertEqual(sorted(built), [("cpu", "fp32", "align"), ("cpu", "int8", "align"),
+                                             ("cuda", "fp32", "align")])
+            self.assertEqual(len(results), len(jobs))
+            self.assertIs(pythaiasr._model, sentinel)  # asr()'s cached model is untouched
+        finally:
+            pythaiasr._model, pythaiasr._model_name = saved[0], saved[1]
+            pythaiasr._align_engines.clear()
+            pythaiasr._align_engines.update(saved[2])
+
+    def test_concurrent_downloads_use_separate_temp_files(self):
+        payload = os.urandom(64 * 1024)
+        seen, lock = [], threading.Lock()
+
+        class Resp:
+            headers = {"content-length": str(len(payload))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def raise_for_status(self):
+                pass
+
+            def iter_content(self, chunk_size):
+                for i in range(0, len(payload), 8192):
+                    time.sleep(0.002)
+                    yield payload[i:i + 8192]
+
+        fake_requests = MagicMock()
+        fake_requests.get.side_effect = lambda *a, **k: Resp()
+        real_open = open
+
+        def spy_open(path, mode="r", *a, **k):
+            if "w" in mode and str(path).endswith(".tmp"):
+                with lock:
+                    seen.append(str(path))
+            return real_open(path, mode, *a, **k)
+
+        with tempfile.TemporaryDirectory() as d, patch.dict(sys.modules, {"requests": fake_requests}), patch(
+            "builtins.open", side_effect=spy_open
+        ), patch("sys.stdout"):
+            dest = os.path.join(d, "model.onnx")
+            threads = [threading.Thread(target=download_file, args=("http://example.invalid/m", dest))
+                       for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            with real_open(dest, "rb") as f:
+                self.assertEqual(f.read(), payload)
+            self.assertEqual(os.listdir(d), ["model.onnx"])
+        self.assertEqual(len(set(seen)), 4)
 
 
 class TestVisaiAlignRealModel(unittest.TestCase):
     def test_real_align_test_wav(self):
         """Align tests/test.wav with the real offline model if its files are cached; skipped otherwise."""
         try:
+            import google.protobuf  # noqa: F401
             import sentencepiece  # noqa: F401
         except ImportError:
-            self.skipTest("sentencepiece not installed")
+            self.skipTest("sentencepiece / protobuf not installed")
         cache_dir = os.path.join(get_pythaiasr_path(), "visai-openspeech-offline-flash-preview-onnx")
-        need = ["encoder5.fp32.onnx", "ctc_lp.fp32.onnx", "cross_kv3.fp32.onnx", "dec_prefill_argmax.fp32.onnx",
-                "dec_lean_argmax.fp32.onnx", "spec.json", "tokenizer.model"]
+        need = ["encoder5.fp32.onnx", "ctc_lp.fp32.onnx", "spec.json", "tokenizer.model"]
         if not (os.path.exists(TEST_WAV_FILE) and all(os.path.exists(os.path.join(cache_dir, f)) for f in need)):
             self.skipTest("VISAI OpenSpeech offline model cache or test.wav not present; skipping live alignment test.")
 
-        import pythaiasr
         import soundfile as sf
 
         text = "และนี่ เป็นการทดสอบ เสียงภาษาไทย"
-        saved = (pythaiasr._model, pythaiasr._model_name)  # align() shares asr()'s model cache: restore it after
-        try:
-            res = align(TEST_WAV_FILE, text, model="visai-openspeech-offline", device="cpu", levels="word,char,token")
-        finally:
-            pythaiasr._model, pythaiasr._model_name = saved
+        res = align(TEST_WAV_FILE, text, model="visai-openspeech-offline", device="cpu", levels="word,char,token")
 
         dur = sf.info(TEST_WAV_FILE).duration
         words = res["words"]

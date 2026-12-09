@@ -214,12 +214,21 @@ for w in res["words"]:
 #  1.12  2.05 เสียงภาษาไทย
 ```
 
-- The transcript is split into the model's tokens; the audio is encoded in the same windows as a transcription (up
-  to 30 s each, cut at pauses), and one CTC Viterbi path over all windows places every token in order.
-- On first use it downloads the CTC log-probability graph `ctc_lp.fp32.onnx` (65 MB) from
-  `VISAI-AI/visai-openspeech-offline-flash-preview` next to the offline model files. The default model
-  (`visai-openspeech-offline`, FP32) shares its encoder with transcription; the `*_ctc*` model names load the full
-  encoder on first use. The streaming model has no full-context encoder, so alignment always uses the offline model.
+- The transcript is split into the model's tokens; the audio is cut into windows the way the inference server cuts
+  them (up to 30 s each, cut at pauses; a last window under 4 s is re-cut together with the one before it), and one
+  CTC Viterbi path over all windows places every token in order. (`asr` keeps its own long-form windowing.)
+- `align` loads only what it needs: the tokenizer, the offline model's full encoder and its CTC log-probability
+  head (no attention decoder, no CTC-only encoder). The engine is kept per `(model, device)`, separately from `asr`,
+  and `align` is safe to call from several threads. The precision in the model name (`visai-openspeech-offline`,
+  `-int8`, `-int4`) selects the encoder; the CTC head is always FP32. The streaming model has no full-context
+  encoder, so alignment always uses the offline model.
+- All input checks (empty text or audio, more tokens than the audio has frames, too long) run before any model file
+  is loaded or downloaded.
+- On first use it downloads the CTC head `ctc_lp.fp32.onnx` (65 MB) next to the offline model files, from a pinned
+  revision of `VISAI-AI/visai-openspeech-offline-flash-preview`, and checks its SHA-256 (local copies in the usual
+  candidate folders are used first). The PyThaiNLP mirror could host the same file instead: pass its URL to
+  `get_visai_openspeech_align_model_files(urls=...)`; the SHA-256 check still applies. The model files are licensed
+  CC BY-SA 4.0 by their authors, separately from this library's Apache-2.0 code.
 - Times are seconds from the start of the audio at 80 ms resolution. The CTC head marks a token with a short spike,
   so each token's span is stretched toward the next token's start by at most 0.1 s per character it writes; a longer
   pause stays a gap. Character times are each character's share of its token's span (Thai vowel and tone marks
@@ -227,8 +236,9 @@ for w in res["words"]:
 - `punct=False` (default) aligns the transcript without punctuation and symbols (apostrophes and hyphens between
   letters stay) and returns each of them as a zero-length point with `aligned: False`; `punct=True` aligns them as
   written. Write numbers, abbreviations and English terms the way the model writes them for the best result.
-- Errors: `AlignError` (a `ValueError`) when the transcript is empty, has more tokens than the audio has 80 ms
-  frames, has no alignment on this audio, or is too long to align in one pass (split the audio and its transcript).
+- Errors: `AlignError` (a `ValueError`) when the transcript or the audio is empty, the transcript has more tokens
+  than the audio has 80 ms frames, has no alignment on this audio, or is too long to align in one pass (split the
+  audio and its transcript); `ImportError` naming `pythaiasr[align]` when sentencepiece or protobuf is missing.
 
 The result is a plain dict:
 
@@ -237,7 +247,7 @@ The result is a plain dict:
 | `ok` | `True` |
 | `score` | mean probability (0 to 1) the CTC head gives the transcript's tokens on their frames; low means the transcript and audio disagree |
 | `frame_seconds`, `windows` | frame length (0.08 s) and number of audio windows |
-| `tokens_aligned`, `tokens_unaligned` | tokens placed by the Viterbi path, and tokens left out (no CTC row, or punctuation with `punct=False`) |
+| `tokens_aligned`, `tokens_unaligned` | tokens placed by the Viterbi path, and tokenized tokens left out of it (no CTC row; with `punct=True`, punctuation the CTC head does not write). With `punct=False` punctuation is removed before tokenization, so it is not counted here: it appears in `chars` with `aligned: False` |
 | `words` (level `word`) | whitespace-separated chunks of the transcript: `text`, `char_start`, `char_end`, `start`, `end`, `aligned` (Thai written without spaces is one chunk per phrase) |
 | `chars` (level `char`) | each non-space character: `char`, `index`, `start`, `end`, `aligned` |
 | `tokens` (level `token`) | each model token: `text`, `char_start`, `char_end`, `start`, `end`, `aligned`, `score`; an empty span is the word-start marker |
@@ -292,7 +302,8 @@ align(
 - device: device (`auto`, `cpu`, `cuda`)
 - return: dictionary with `"score"`, `"words"`, `"chars"` and/or `"tokens"` (see [Forced alignment](#forced-alignment))
 
-The same is available on the engine: `VisaiOpenSpeechOffline(...).align(data, text, ...)`.
+The same is available on the engine: `VisaiOpenSpeechOffline(...).align(data, text, ...)` (any mode; `mode="align"`
+builds an alignment-only engine).
 
 #### stream_asr
 

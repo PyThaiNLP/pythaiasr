@@ -65,8 +65,12 @@ Forced alignment
 Given audio and its transcript, :func:`align` finds when each word and character is spoken, with the VISAI
 OpenSpeech offline model's CTC head. It is a port of the forced alignment in
 `visai-openspeech-inference-server <https://github.com/visai-ai/visai-openspeech-inference-server>`_ (Apache-2.0)
-and needs the ``sentencepiece`` package (``pip install pythaiasr[align]``). On first use it downloads the CTC
-log-probability graph ``ctc_lp.fp32.onnx`` (65 MB). Alignment always uses the offline model.
+and needs the ``sentencepiece`` and ``protobuf`` packages (``pip install pythaiasr[align]``). It loads only the
+tokenizer, the offline model's full encoder and its CTC log-probability head ``ctc_lp.fp32.onnx`` (65 MB, downloaded
+on first use from a pinned revision of ``VISAI-AI/visai-openspeech-offline-flash-preview`` and checked by SHA-256;
+the model files are CC BY-SA 4.0, separate from the Apache-2.0 code). Input checks run before any model file is
+loaded or downloaded. Long audio is cut into windows the way the inference server cuts them. Alignment always uses
+the offline model.
 
 .. code-block:: python
 
@@ -87,9 +91,10 @@ The result is a dict with ``ok``, ``score``, ``frame_seconds``, ``windows``, ``t
   ``score``.
 
 Times have 80 ms resolution; character times are good to about 0.1 s. With ``punct=False`` (default) punctuation
-and symbols are left out of the alignment and returned as zero-length points with ``aligned`` false.
-:class:`AlignError` (a ``ValueError``) is raised when the transcript is empty, has more tokens than the audio has
-frames, has no alignment on this audio, or is too long to align in one pass.
+and symbols are removed before tokenization (so ``tokens_unaligned`` does not count them) and returned in ``chars``
+as zero-length points with ``aligned`` false. :class:`AlignError` (a ``ValueError``) is raised when the transcript
+or audio is empty, the transcript has more tokens than the audio has frames, has no alignment on this audio, or is
+too long to align in one pass.
 
 .. autoclass:: AlignError
 

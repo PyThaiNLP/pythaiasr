@@ -17,8 +17,10 @@ Supports:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import threading
 from typing import Dict, List, Optional, Tuple, Union
 
 try:
@@ -27,6 +29,9 @@ except ImportError:
     np = None
 
 from pythaiasr.download import (
+    VISAI_CTC_IDS_SHA256,
+    VISAI_CTC_LP_SHA256,
+    _sha256_file,
     get_visai_openspeech_align_model_files,
     get_visai_openspeech_offline_model_files,
     get_visai_openspeech_streaming_model_files,
@@ -37,7 +42,21 @@ from pythaiasr.typhoon_edge import SentencePieceDecoder
 # Forced alignment limits (the same as the VISAI OpenSpeech inference server's defaults)
 MAX_ALIGN_TOKENS = 100_000  # tokens one alignment may have (bounds its output and work)
 ALIGN_MAX_MB = 1024.0  # working memory one alignment may use (MB); longer audio x transcript must be split
-_WINDOW_MAX_SECONDS = 30.0  # the longest window `transcribe` and `align` encode at once (_split_long_audio)
+# Windows `align` encodes at once: the inference server's defaults and its long-form windower (visai_window), so
+# alignment windows match the server's. `transcribe` is unchanged and keeps its own _split_long_audio.
+_WINDOW_MAX_SECONDS = 30.0
+_WINDOW_MIN_SECONDS = 20.0
+
+
+def _require_align_deps() -> None:
+    """Forced alignment tokenizes with the model's SentencePiece (and its protobuf output for unusual text)."""
+    for mod, pkg in (("sentencepiece", "sentencepiece"), ("google.protobuf", "protobuf")):
+        try:
+            __import__(mod)
+        except ImportError:
+            raise ImportError(
+                f"forced alignment needs the {pkg} package: pip install pythaiasr[align]"
+            ) from None
 
 
 # ==============================================================================
@@ -231,7 +250,11 @@ def _prepare_audio(data: Union[str, np.ndarray], sampling_rate: int, target_sr: 
 
 
 class VisaiOpenSpeechOffline:
-    """VISAI OpenSpeech Offline ONNX inference engine (FP32 / INT8 / INT4)."""
+    """VISAI OpenSpeech Offline ONNX inference engine (FP32 / INT8 / INT4).
+
+    `mode` is "decoder" (attention decoder, default), "ctc" (CTC greedy) or "align" (forced alignment only: loads the
+    tokenizer now and the full encoder plus the CTC log-probability head on the first `align` call; no transcription).
+    """
 
     def __init__(
         self,
@@ -260,12 +283,18 @@ class VisaiOpenSpeechOffline:
         self.ctc_lp_sess = None
         self._ctc_row_map: Optional[Dict[int, int]] = None
         self.align_max_mb = ALIGN_MAX_MB
+        self._align_lock = threading.Lock()
 
-        paths = get_visai_openspeech_offline_model_files(
-            model_dir=model_dir,
-            precision=self.precision,
-            mode=self.mode,
-        )
+        if self.mode == "align":  # alignment only: the tokenizer and spec now, the graphs on the first align call
+            paths = get_visai_openspeech_align_model_files(
+                model_dir=model_dir, precision=self.precision, keys=("spec", "tokenizer")
+            )
+        else:
+            paths = get_visai_openspeech_offline_model_files(
+                model_dir=model_dir,
+                precision=self.precision,
+                mode=self.mode,
+            )
         self.spec = VisaiSpec.load(paths["spec"])
         self.detok = VisaiDetokenizer(paths["tokenizer"], text0=self.spec.text0)
         self.max_new_tokens = min(int(max_new_tokens), self.spec.max_text_pos)
@@ -273,7 +302,13 @@ class VisaiOpenSpeechOffline:
         self.frame_duration_s = 1.0 / self.spec.frames_per_second
         self._files_dir = os.path.dirname(os.path.abspath(paths["spec"]))
 
-        if self.mode == "ctc":
+        if self.mode == "align":
+            self.enc_ctc_sess = None
+            self.enc_sess = None
+            self.cross_sess = None
+            self.prefill_sess = None
+            self.step_sess = None
+        elif self.mode == "ctc":
             self.enc_ctc_sess = _make_ort_session(paths["encoder_ctc"], device=device, num_threads=num_threads)
             self.enc_sess = None
             self.cross_sess = None
@@ -409,6 +444,9 @@ class VisaiOpenSpeechOffline:
         sampling_rate: int = 16000,
         return_timestamps: Optional[Union[bool, str]] = None,
     ) -> Union[str, dict]:
+        if self.mode == "align":
+            raise ValueError("this engine was built for forced alignment only (mode='align'); use mode='decoder' or "
+                             "'ctc' to transcribe")
         audio = _prepare_audio(data, sampling_rate=sampling_rate, target_sr=self.sample_rate)
         if len(audio) == 0:
             if return_timestamps:
@@ -449,15 +487,44 @@ class VisaiOpenSpeechOffline:
         return self._ctc_row_map
 
     def _init_align(self) -> None:
-        """Load what alignment needs on first use: the full encoder (already loaded in decoder mode; ctc mode loads
-        it now) and the CTC log-probability graph, downloaded next to the other model files when missing."""
+        """Load what alignment needs on first use: the full encoder (already loaded in decoder mode; ctc and align
+        modes load it now, never the CTC-only encoder) and the CTC log-probability graph, downloaded next to the
+        other model files when missing. Thread-safe: concurrent first calls load each graph once."""
         if self.enc_sess is not None and self.ctc_lp_sess is not None:
             return
-        paths = get_visai_openspeech_align_model_files(model_dir=self._files_dir, precision=self.precision)
-        if self.enc_sess is None:
-            self.enc_sess = _make_ort_session(paths["encoder"], device=self.device, num_threads=self.num_threads)
-        if self.ctc_lp_sess is None:
-            self.ctc_lp_sess = _make_ort_session(paths["ctc_lp"], device=self.device, num_threads=self.num_threads)
+        with self._align_lock:
+            if self.enc_sess is not None and self.ctc_lp_sess is not None:
+                return
+            keys = tuple(k for k, have in (("encoder", self.enc_sess), ("ctc_lp", self.ctc_lp_sess)) if have is None)
+            paths = get_visai_openspeech_align_model_files(model_dir=self._files_dir, precision=self.precision,
+                                                           keys=keys)
+            ctc_lp = None
+            if "ctc_lp" in keys:
+                ctc_lp = _make_ort_session(paths["ctc_lp"], device=self.device, num_threads=self.num_threads)
+                self._check_ctc_head(ctc_lp, paths["ctc_lp"])
+            if "encoder" in keys:
+                self.enc_sess = _make_ort_session(paths["encoder"], device=self.device, num_threads=self.num_threads)
+            if ctc_lp is not None:
+                self.ctc_lp_sess = ctc_lp
+
+    def _check_ctc_head(self, sess, path: str) -> None:
+        """The CTC head must have one output row per `vocab.ctc_ids` entry of spec.json; for the pinned head, the
+        ids must be the pinned vocabulary rows. A mismatch means spec.json and ctc_lp.fp32.onnx come from different
+        model versions, and every alignment would use the wrong rows."""
+        ids = [int(v) for v in (self.spec.vocab.get("ctc_ids") or [])]
+        rows = sess.get_outputs()[0].shape[-1]
+        if isinstance(rows, int) and rows != len(ids):
+            raise RuntimeError(
+                f"{path} has {rows} CTC rows but spec.json lists {len(ids)} vocab.ctc_ids: the spec and the CTC head "
+                "come from different model versions"
+            )
+        if os.path.exists(path) and _sha256_file(path) == VISAI_CTC_LP_SHA256:
+            digest = hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest()
+            if digest != VISAI_CTC_IDS_SHA256:
+                raise RuntimeError(
+                    "spec.json vocab.ctc_ids do not match the vocabulary rows of the pinned CTC head "
+                    "(ctc_lp.fp32.onnx): use the spec.json of the same model version"
+                )
 
     def _piece_text(self, v: int) -> str:
         """One token as text: a text piece with its word-start marker as a space; a byte piece or special token by
@@ -466,6 +533,10 @@ class VisaiOpenSpeechOffline:
         p = sp.id_to_piece(int(v)) if 0 <= int(v) < sp.vocab_size else f"<{int(v)}>"
         return p.replace("▁", " ") if int(v) >= self.spec.text0 else p
 
+    # Ported from the VISAI OpenSpeech inference server's runtime.Engine.align
+    # (https://github.com/visai-ai/visai-openspeech-inference-server, Apache License, Version 2.0). Differences: the
+    # cheap checks (dependencies, empty text or audio, tokens, frames, memory) all run before any graph is loaded or
+    # downloaded, and errors are AlignError instead of the server's InputError.
     def align(
         self,
         data: Union[str, np.ndarray],
@@ -477,9 +548,10 @@ class VisaiOpenSpeechOffline:
         """Force-align a known transcript to audio with the model's CTC head and return when each word, character
         and (optionally) token is spoken.
 
-        The audio is cut into the same windows as `transcribe` (at most 30 s each, cut at pauses); each window is
-        encoded and its CTC log-probabilities computed; only blank and the transcript's CTC rows are kept, the
-        windows' frames are joined in time order, and one Viterbi path places every token of the transcript.
+        The audio is cut into windows the way the VISAI OpenSpeech inference server cuts them (visai_window: at most
+        30 s each, cut at pauses, a short last window merged or re-cut); each window is encoded and its CTC
+        log-probabilities computed; only blank and the transcript's CTC rows are kept, the windows' frames are joined
+        in time order, and one Viterbi path places every token of the transcript.
 
         :param data: path of an audio file or a mono float32 numpy array
         :param str text: the transcript of the audio
@@ -489,12 +561,17 @@ class VisaiOpenSpeechOffline:
             alignment and returned as zero-length, unaligned points)
         :return: dict with `ok`, `frame_seconds`, `windows`, `score`, `tokens_aligned`, `tokens_unaligned` and,
             per level, `words` / `chars` / `tokens` (see the README section "Forced alignment")
-        :raises AlignError: the transcript is empty, has more tokens than the audio has frames, has no alignment
-            on this audio, or is too long to align in one pass (split the audio and its transcript)
+        :raises AlignError: the transcript or audio is empty, the transcript has more tokens than the audio has
+            frames, has no alignment on this audio, or is too long to align in one pass (split the audio and its
+            transcript)
+        :raises ImportError: sentencepiece or protobuf is missing (pip install pythaiasr[align])
         """
         from pythaiasr import visai_align as al
+        from pythaiasr import visai_window
 
+        # Cheap checks first: nothing below loads or downloads a graph until the alignment is known to be possible.
         levels = _align_levels(levels)
+        _require_align_deps()
         if not isinstance(text, str) or not text.strip():
             raise al.AlignError("the transcript is empty")
         orig, view_map = text, None
@@ -502,13 +579,13 @@ class VisaiOpenSpeechOffline:
             text, view_map = al.spoken_view(orig)
             if not text.strip():
                 raise al.AlignError("nothing to align: the transcript has only punctuation and symbols")
+        x = _prepare_audio(data, sampling_rate=sampling_rate, target_sr=self.sample_rate)
+        if len(x) == 0:
+            raise al.AlignError("the audio is empty")
         sp = getattr(self.detok.sp, "_sp", None)
         if sp is None:
             raise ImportError("forced alignment needs the sentencepiece package: pip install pythaiasr[align]")
-
-        x = _prepare_audio(data, sampling_rate=sampling_rate, target_sr=self.sample_rate)
         sr = self.sample_rate
-        self._init_align()
 
         toks = al.tokenize(sp, text)
         if len(toks) > MAX_ALIGN_TOKENS:
@@ -526,8 +603,7 @@ class VisaiOpenSpeechOffline:
                 f"the transcript needs at least {need} frames ({need * fs:.1f} s of audio) and the "
                 f"audio is {len(x) / sr:.1f} s"
             )
-        cuts = [(a, a + len(seg)) for a, seg in _split_long_audio(x, sr=sr, max_seconds=_WINDOW_MAX_SECONDS)] \
-            if len(x) else []
+        cuts = visai_window.windows(x, _WINDOW_MAX_SECONDS, _WINDOW_MIN_SECONDS, sr=sr)
         # Only blank and the transcript's CTC rows are kept from each window's output (the CTC graph returns every
         # vocabulary row). Working memory, all allocated for `cap` frames (the most the windows can give) before any
         # encoding: the kept log-probs (4 bytes x kept rows, blank included), two float64 time arrays (16 bytes)
@@ -543,18 +619,26 @@ class VisaiOpenSpeechOffline:
                 "too long to align in one pass (audio length x transcript tokens over the align_max_mb limit): "
                 "split the audio and its transcript into shorter parts"
             )
+        if need > cap:  # more tokens than the windows can have frames: impossible before encoding anything
+            raise al.AlignError(
+                f"the transcript needs at least {need} frames ({need * fs:.1f} s of audio) and the "
+                f"audio has at most {cap} ({cap * fs:.1f} s): is it the transcript of this audio?"
+            )
+
+        self._init_align()
+        enc_sess, ctc_lp_sess = self.enc_sess, self.ctc_lp_sess
         lp = np.empty((cap, len(used)), np.float32)
         tstart, tend = np.empty(cap, np.float64), np.empty(cap, np.float64)
         T = 0
         for a, b in cuts:
-            enc, elen = self.enc_sess.run(
+            enc, elen = enc_sess.run(
                 ["enc", "enc_lens"],
                 {"audio": x[None, a:b].astype(np.float32), "audio_lens": np.array([b - a], dtype=np.int64)},
             )
             n = int(elen[0])
             if n <= 0:
                 continue
-            full = self.ctc_lp_sess.run(["ctc_logp"], {"enc": np.ascontiguousarray(enc[0:1, :n], np.float32)})[0][0]
+            full = ctc_lp_sess.run(["ctc_logp"], {"enc": np.ascontiguousarray(enc[0:1, :n], np.float32)})[0][0]
             if T + n > cap:  # the encoder gave more frames than its window length allows
                 raise RuntimeError("encoder returned more frames than its window length allows")
             lp[T:T + n] = full[:, used]
