@@ -38,6 +38,10 @@ extras = {
 	"diarize": [
 		"sherpa-onnx",
 	],
+	"align": [
+		"sentencepiece",
+		"protobuf",
+	],
 	"all": [
 		"torch",
 		"torchaudio",
@@ -47,6 +51,8 @@ extras = {
 		"pyaudio>=0.2.11",
 		"sounddevice>=0.4.6",
 		"sherpa-onnx",
+		"sentencepiece",
+		"protobuf",
 	],
 }
 

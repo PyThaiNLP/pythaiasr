@@ -15,6 +15,8 @@ Core ASR
 
 .. autofunction:: stream_asr
 
+.. autofunction:: align
+
 Typhoon ASR
 -----------
 
@@ -56,6 +58,40 @@ ONNX-based offline and streaming Thai ASR models from VISAI OpenSpeech.
 
 .. autoclass:: VisaiStreamingSession
    :members:
+
+Forced alignment
+----------------
+
+Given audio and its transcript, :func:`align` finds when each word and character is spoken, with the VISAI
+OpenSpeech offline model's CTC head. It is a port of the forced alignment in
+`visai-openspeech-inference-server <https://github.com/visai-ai/visai-openspeech-inference-server>`_ (Apache-2.0)
+and needs the ``sentencepiece`` package (``pip install pythaiasr[align]``). On first use it downloads the CTC
+log-probability graph ``ctc_lp.fp32.onnx`` (65 MB). Alignment always uses the offline model.
+
+.. code-block:: python
+
+    from pythaiasr import align
+
+    res = align("tests/test.wav", "และนี่ เป็นการทดสอบ เสียงภาษาไทย", levels=("word", "char"))
+    print(res["score"])  # 0 to 1: how well the transcript matches the audio
+    for w in res["words"]:
+        print(w["start"], w["end"], w["text"])
+
+The result is a dict with ``ok``, ``score``, ``frame_seconds``, ``windows``, ``tokens_aligned``,
+``tokens_unaligned`` and, per requested level:
+
+- ``words``: whitespace-separated chunks of the transcript with ``text``, ``char_start``, ``char_end``, ``start``,
+  ``end`` (seconds) and ``aligned``;
+- ``chars``: each non-space character with ``char``, ``index``, ``start``, ``end`` and ``aligned``;
+- ``tokens``: each model token with ``text``, ``char_start``, ``char_end``, ``start``, ``end``, ``aligned`` and
+  ``score``.
+
+Times have 80 ms resolution; character times are good to about 0.1 s. With ``punct=False`` (default) punctuation
+and symbols are left out of the alignment and returned as zero-length points with ``aligned`` false.
+:class:`AlignError` (a ``ValueError``) is raised when the transcript is empty, has more tokens than the audio has
+frames, has no alignment on this audio, or is too long to align in one pass.
+
+.. autoclass:: AlignError
 
 Lomasub Whisper ASR
 -------------------
@@ -122,6 +158,8 @@ Model Download & Cache Utilities
 .. autofunction:: get_visai_openspeech_offline_model_files
 
 .. autofunction:: get_visai_openspeech_streaming_model_files
+
+.. autofunction:: get_visai_openspeech_align_model_files
 
 .. autofunction:: get_lomasub_asr_model_files
 

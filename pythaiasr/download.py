@@ -1304,4 +1304,55 @@ def get_visai_openspeech_streaming_model_files(
     return paths
 
 
+# ==============================================================================
+# VISAI OpenSpeech forced alignment (CTC log-probability head)
+# ==============================================================================
 
+# The CTC log-probability graph (encoder output -> CTC log-probs) is published in the official VISAI repo. It is
+# FP32 for every precision: the INT8 / INT4 encoders take and give FP32 tensors.
+DEFAULT_VISAI_CTC_LP_URL = (
+    "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview/resolve/main/ctc_lp.fp32.onnx"
+)
+
+
+def get_visai_openspeech_align_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure the files VISAI OpenSpeech forced alignment needs exist locally, downloading if missing.
+
+    Alignment runs the full offline encoder (the same graph the attention decoder mode uses, which also returns the
+    encoder output) and the CTC log-probability graph `ctc_lp.fp32.onnx` on that output.
+
+    :param model_dir: Directory to store/load model files (default: the offline model directory).
+    :param precision: Encoder precision: "fp32" (default), "int8", or "int4". The CTC graph is always FP32.
+    :param urls: Optional custom URL mapping with keys "encoder", "ctc_lp", "spec" and "tokenizer".
+    :return: Dictionary of local file paths with keys "encoder", "ctc_lp", "spec" and "tokenizer".
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Offline: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    if urls is None:
+        base = _VISAI_OFFLINE_FP32_BASE if precision == "fp32" else _VISAI_OFFLINE_QUANT_BASE
+        urls = dict(_build_visai_offline_urls(base, precision))
+        urls["ctc_lp"] = DEFAULT_VISAI_CTC_LP_URL
+    filenames = dict(_build_visai_offline_filenames(precision))
+    filenames["ctc_lp"] = "ctc_lp.fp32.onnx"
+
+    if model_dir is None:
+        model_dir = os.path.join(get_pythaiasr_path(), "visai-openspeech-offline-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in ("encoder", "ctc_lp", "spec", "tokenizer")}
+    for key, path in paths.items():
+        if not os.path.exists(path) and key in urls:
+            download_file(urls[key], path)
+    return paths
