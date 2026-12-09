@@ -2,6 +2,8 @@
 import os
 import sys
 import shutil
+import tempfile
+import hashlib
 import urllib.request
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -173,6 +175,81 @@ DEFAULT_TYPHOON_EDGE_STREAMING_ASR_URLS_FP32 = {
 
 DEFAULT_TYPHOON_EDGE_STREAMING_ASR_URLS = DEFAULT_TYPHOON_EDGE_STREAMING_ASR_URLS_INT8
 
+# ==============================================================================
+# VISAI OpenSpeech Offline & Streaming ONNX Models
+# ==============================================================================
+
+_VISAI_OFFLINE_FP32_BASE = "https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx/resolve/main"
+_VISAI_OFFLINE_QUANT_BASE = "https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-offline-flash-preview-onnx/resolve/main"
+
+_VISAI_STREAMING_FP32_BASE = "https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx/resolve/main"
+_VISAI_STREAMING_QUANT_BASE = "https://huggingface.co/pythainlp/pythaiasr-visai-openspeech-streaming-flash-preview-onnx/resolve/main"
+
+
+def _build_visai_offline_urls(base_url: str, precision: str) -> Dict[str, str]:
+    return {
+        "encoder": f"{base_url}/encoder5.{precision}.onnx",
+        "encoder_ctc": f"{base_url}/encoder5_ctc.{precision}.onnx",
+        "cross_kv": f"{base_url}/cross_kv3.{precision}.onnx",
+        "dec_prefill": f"{base_url}/dec_prefill_argmax.{precision}.onnx",
+        "dec_step": f"{base_url}/dec_lean_argmax.{precision}.onnx",
+        "spec": f"{base_url}/spec.json",
+        "tokenizer": f"{base_url}/tokenizer.model",
+    }
+
+
+def _build_visai_offline_filenames(precision: str) -> Dict[str, str]:
+    return {
+        "encoder": f"encoder5.{precision}.onnx",
+        "encoder_ctc": f"encoder5_ctc.{precision}.onnx",
+        "cross_kv": f"cross_kv3.{precision}.onnx",
+        "dec_prefill": f"dec_prefill_argmax.{precision}.onnx",
+        "dec_step": f"dec_lean_argmax.{precision}.onnx",
+        "spec": "spec.json",
+        "tokenizer": "tokenizer.model",
+    }
+
+
+DEFAULT_VISAI_OFFLINE_URLS_FP32 = _build_visai_offline_urls(_VISAI_OFFLINE_FP32_BASE, "fp32")
+DEFAULT_VISAI_OFFLINE_URLS_INT8 = _build_visai_offline_urls(_VISAI_OFFLINE_QUANT_BASE, "int8")
+DEFAULT_VISAI_OFFLINE_URLS_INT4 = _build_visai_offline_urls(_VISAI_OFFLINE_QUANT_BASE, "int4")
+DEFAULT_VISAI_OFFLINE_URLS = DEFAULT_VISAI_OFFLINE_URLS_FP32
+
+DEFAULT_VISAI_OFFLINE_FILENAMES_FP32 = _build_visai_offline_filenames("fp32")
+DEFAULT_VISAI_OFFLINE_FILENAMES_INT8 = _build_visai_offline_filenames("int8")
+DEFAULT_VISAI_OFFLINE_FILENAMES_INT4 = _build_visai_offline_filenames("int4")
+
+
+def _build_visai_streaming_urls(base_url: str, precision: str, chunk_size: int = 5) -> Dict[str, str]:
+    return {
+        "frontend": f"{base_url}/frontend.fp32.onnx",
+        "encoder_chunk": f"{base_url}/encoder_chunk_c{chunk_size}.{precision}.onnx",
+        "dec_cross": f"{base_url}/dec_stream_cross.{precision}.onnx",
+        "dec_prefill": f"{base_url}/dec_stream_prefill.{precision}.onnx",
+        "dec_step": f"{base_url}/dec_stream_step.{precision}.onnx",
+        "spec": f"{base_url}/spec.json",
+        "tokenizer": f"{base_url}/tokenizer.model",
+    }
+
+
+def _build_visai_streaming_filenames(precision: str, chunk_size: int = 5) -> Dict[str, str]:
+    return {
+        "frontend": "frontend.fp32.onnx",
+        "encoder_chunk": f"encoder_chunk_c{chunk_size}.{precision}.onnx",
+        "dec_cross": f"dec_stream_cross.{precision}.onnx",
+        "dec_prefill": f"dec_stream_prefill.{precision}.onnx",
+        "dec_step": f"dec_stream_step.{precision}.onnx",
+        "spec": "spec.json",
+        "tokenizer": "tokenizer.model",
+    }
+
+
+DEFAULT_VISAI_STREAMING_URLS_FP32 = _build_visai_streaming_urls(_VISAI_STREAMING_FP32_BASE, "fp32")
+DEFAULT_VISAI_STREAMING_URLS_INT8 = _build_visai_streaming_urls(_VISAI_STREAMING_QUANT_BASE, "int8")
+DEFAULT_VISAI_STREAMING_URLS_INT4 = _build_visai_streaming_urls(_VISAI_STREAMING_QUANT_BASE, "int4")
+DEFAULT_VISAI_STREAMING_URLS = DEFAULT_VISAI_STREAMING_URLS_FP32
+
+
 
 
 def get_pythaiasr_path() -> str:
@@ -201,8 +278,10 @@ def download_file(url: str, dest_path: str, chunk_size: int = 1024 * 1024) -> st
     dest_path = os.path.abspath(dest_path)
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
 
-    temp_path = f"{dest_path}.tmp"
     filename = os.path.basename(dest_path)
+    # a temp file unique to this call, so concurrent downloads of the same file (threads or processes) never share one
+    fd, temp_path = tempfile.mkstemp(prefix=f".{filename}.", suffix=".tmp", dir=os.path.dirname(dest_path))
+    os.close(fd)
 
     print(f"Downloading {filename} from {url} ...")
 
@@ -251,7 +330,7 @@ def download_file(url: str, dest_path: str, chunk_size: int = 1024 * 1024) -> st
             if total_size > 0:
                 sys.stdout.write("\n")
 
-        shutil.move(temp_path, dest_path)
+        os.replace(temp_path, dest_path)
         print(f"Saved: {dest_path}")
         return dest_path
     except Exception as e:
@@ -786,6 +865,173 @@ def get_typhoon_edge_asr_model_files(
     return enc_path, dec_path, ctc_path, tok_path, cfg_path
 
 
+def get_visai_openspeech_offline_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    mode: str = "decoder",
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure VISAI OpenSpeech Offline ONNX model files exist locally, downloading if missing.
+
+    :param model_dir: Directory to store/load model files.
+    :param precision: "fp32" (default, official VISAI repo), "int8", or "int4".
+    :param mode: "decoder" (attention decoder greedy) or "ctc" (fast CTC greedy).
+    :param urls: Optional custom URL mapping.
+    :return: Dictionary of local file paths for the requested mode.
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Offline: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    mode = (mode or "decoder").lower()
+    if mode not in ("decoder", "ctc"):
+        raise ValueError(f"Unsupported mode for VISAI OpenSpeech Offline: {mode}. Choose 'decoder' or 'ctc'.")
+
+    if urls is None:
+        if precision == "fp32":
+            urls = DEFAULT_VISAI_OFFLINE_URLS_FP32
+        elif precision == "int8":
+            urls = DEFAULT_VISAI_OFFLINE_URLS_INT8
+        else:
+            urls = DEFAULT_VISAI_OFFLINE_URLS_INT4
+
+    filenames = _build_visai_offline_filenames(precision)
+
+    if model_dir is None:
+        root_data = get_pythaiasr_path()
+        model_dir = os.path.join(root_data, "visai-openspeech-offline-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    needed_keys = ["spec", "tokenizer"]
+    if mode == "ctc":
+        needed_keys.append("encoder_ctc")
+    else:
+        needed_keys.extend(["encoder", "cross_kv", "dec_prefill", "dec_step"])
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in needed_keys}
+
+    if not all(os.path.exists(paths[k]) for k in needed_keys):
+        cand_names = [
+            "visai-openspeech-offline-flash-preview-onnx",
+            "visai-openspeech-offline-flash-preview",
+            "pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+        ]
+        local_candidates = []
+        for name in cand_names:
+            local_candidates.append(os.path.abspath(name))
+            local_candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name)))
+
+        for candidate in local_candidates:
+            if os.path.isdir(candidate):
+                cand_files = {k: os.path.join(candidate, filenames[k]) for k in needed_keys}
+                if all(os.path.exists(cand_files[k]) for k in needed_keys):
+                    try:
+                        os.makedirs(model_dir, exist_ok=True)
+                        for k in needed_keys:
+                            if not os.path.exists(paths[k]):
+                                shutil.copy2(cand_files[k], paths[k])
+                    except OSError:
+                        return cand_files
+                    break
+
+    for key in needed_keys:
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+
+    return paths
+
+
+def get_visai_openspeech_streaming_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    mode: str = "ctc-stream",
+    chunk_size: int = 5,
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure VISAI OpenSpeech Streaming ONNX model files exist locally, downloading if missing.
+
+    :param model_dir: Directory to store/load model files.
+    :param precision: "fp32" (default, official VISAI repo), "int8", or "int4".
+    :param mode: "ctc-stream" (default) or "dec-stream" (streaming attention decoder).
+    :param chunk_size: Encoder chunk size in frames (1, 5, or 14; default 5).
+    :param urls: Optional custom URL mapping.
+    :return: Dictionary of local file paths for the requested mode.
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Streaming: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    mode = (mode or "ctc-stream").lower()
+    if mode not in ("ctc-stream", "dec-stream"):
+        raise ValueError(
+            f"Unsupported mode for VISAI OpenSpeech Streaming: {mode}. Choose 'ctc-stream' or 'dec-stream'."
+        )
+    if chunk_size not in (1, 5, 14):
+        raise ValueError(f"Unsupported chunk_size for VISAI OpenSpeech Streaming: {chunk_size}. Choose 1, 5, or 14.")
+
+    if urls is None:
+        base = _VISAI_STREAMING_FP32_BASE if precision == "fp32" else _VISAI_STREAMING_QUANT_BASE
+        urls = _build_visai_streaming_urls(base, precision, chunk_size=chunk_size)
+
+    filenames = _build_visai_streaming_filenames(precision, chunk_size=chunk_size)
+
+    if model_dir is None:
+        root_data = get_pythaiasr_path()
+        model_dir = os.path.join(root_data, "visai-openspeech-streaming-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    needed_keys = ["frontend", "encoder_chunk", "spec", "tokenizer"]
+    if mode == "dec-stream":
+        needed_keys.extend(["dec_cross", "dec_prefill", "dec_step"])
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in needed_keys}
+
+    if not all(os.path.exists(paths[k]) for k in needed_keys):
+        cand_names = [
+            "visai-openspeech-streaming-flash-preview-onnx",
+            "visai-openspeech-streaming-flash-preview",
+            "pythaiasr-visai-openspeech-streaming-flash-preview-onnx",
+        ]
+        local_candidates = []
+        for name in cand_names:
+            local_candidates.append(os.path.abspath(name))
+            local_candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name)))
+
+        for candidate in local_candidates:
+            if os.path.isdir(candidate):
+                cand_files = {k: os.path.join(candidate, filenames[k]) for k in needed_keys}
+                if all(os.path.exists(cand_files[k]) for k in needed_keys):
+                    try:
+                        os.makedirs(model_dir, exist_ok=True)
+                        for k in needed_keys:
+                            if not os.path.exists(paths[k]):
+                                shutil.copy2(cand_files[k], paths[k])
+                    except OSError:
+                        return cand_files
+                    break
+
+    for key in needed_keys:
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+
+    return paths
+
+
+
 def get_typhoon_edge_streaming_asr_model_files(
     model_dir: Optional[str] = None,
     precision: str = "int8",
@@ -896,3 +1142,312 @@ def get_typhoon_edge_streaming_asr_model_files(
     return enc_path, dec_path, ctc_path, tok_path, cfg_path
 
 
+def get_visai_openspeech_offline_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    mode: str = "decoder",
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure VISAI OpenSpeech Offline ONNX model files exist locally, downloading if missing.
+
+    :param model_dir: Directory to store/load model files.
+    :param precision: "fp32" (default, official VISAI repo), "int8", or "int4".
+    :param mode: "decoder" (attention decoder greedy) or "ctc" (fast CTC greedy).
+    :param urls: Optional custom URL mapping.
+    :return: Dictionary of local file paths for the requested mode.
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Offline: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    mode = (mode or "decoder").lower()
+    if mode not in ("decoder", "ctc"):
+        raise ValueError(f"Unsupported mode for VISAI OpenSpeech Offline: {mode}. Choose 'decoder' or 'ctc'.")
+
+    if urls is None:
+        if precision == "fp32":
+            urls = DEFAULT_VISAI_OFFLINE_URLS_FP32
+        elif precision == "int8":
+            urls = DEFAULT_VISAI_OFFLINE_URLS_INT8
+        else:
+            urls = DEFAULT_VISAI_OFFLINE_URLS_INT4
+
+    filenames = _build_visai_offline_filenames(precision)
+
+    if model_dir is None:
+        root_data = get_pythaiasr_path()
+        model_dir = os.path.join(root_data, "visai-openspeech-offline-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    needed_keys = ["spec", "tokenizer"]
+    if mode == "ctc":
+        needed_keys.append("encoder_ctc")
+    else:
+        needed_keys.extend(["encoder", "cross_kv", "dec_prefill", "dec_step"])
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in needed_keys}
+
+    if not all(os.path.exists(paths[k]) for k in needed_keys):
+        cand_names = [
+            "visai-openspeech-offline-flash-preview-onnx",
+            "visai-openspeech-offline-flash-preview",
+            "pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+        ]
+        local_candidates = []
+        for name in cand_names:
+            local_candidates.append(os.path.abspath(name))
+            local_candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name)))
+
+        for candidate in local_candidates:
+            if os.path.isdir(candidate):
+                cand_files = {k: os.path.join(candidate, filenames[k]) for k in needed_keys}
+                if all(os.path.exists(cand_files[k]) for k in needed_keys):
+                    try:
+                        os.makedirs(model_dir, exist_ok=True)
+                        for k in needed_keys:
+                            if not os.path.exists(paths[k]):
+                                shutil.copy2(cand_files[k], paths[k])
+                    except OSError:
+                        return cand_files
+                    break
+
+    for key in needed_keys:
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+
+    return paths
+
+
+def get_visai_openspeech_streaming_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    mode: str = "ctc-stream",
+    chunk_size: int = 5,
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure VISAI OpenSpeech Streaming ONNX model files exist locally, downloading if missing.
+
+    :param model_dir: Directory to store/load model files.
+    :param precision: "fp32" (default, official VISAI repo), "int8", or "int4".
+    :param mode: "ctc-stream" (default) or "dec-stream" (streaming attention decoder).
+    :param chunk_size: Encoder chunk size in frames (1, 5, or 14; default 5).
+    :param urls: Optional custom URL mapping.
+    :return: Dictionary of local file paths for the requested mode.
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Streaming: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    mode = (mode or "ctc-stream").lower()
+    if mode not in ("ctc-stream", "dec-stream"):
+        raise ValueError(
+            f"Unsupported mode for VISAI OpenSpeech Streaming: {mode}. Choose 'ctc-stream' or 'dec-stream'."
+        )
+    if chunk_size not in (1, 5, 14):
+        raise ValueError(f"Unsupported chunk_size for VISAI OpenSpeech Streaming: {chunk_size}. Choose 1, 5, or 14.")
+
+    if urls is None:
+        base = _VISAI_STREAMING_FP32_BASE if precision == "fp32" else _VISAI_STREAMING_QUANT_BASE
+        urls = _build_visai_streaming_urls(base, precision, chunk_size=chunk_size)
+
+    filenames = _build_visai_streaming_filenames(precision, chunk_size=chunk_size)
+
+    if model_dir is None:
+        root_data = get_pythaiasr_path()
+        model_dir = os.path.join(root_data, "visai-openspeech-streaming-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    needed_keys = ["frontend", "encoder_chunk", "spec", "tokenizer"]
+    if mode == "dec-stream":
+        needed_keys.extend(["dec_cross", "dec_prefill", "dec_step"])
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in needed_keys}
+
+    if not all(os.path.exists(paths[k]) for k in needed_keys):
+        cand_names = [
+            "visai-openspeech-streaming-flash-preview-onnx",
+            "visai-openspeech-streaming-flash-preview",
+            "pythaiasr-visai-openspeech-streaming-flash-preview-onnx",
+        ]
+        local_candidates = []
+        for name in cand_names:
+            local_candidates.append(os.path.abspath(name))
+            local_candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name)))
+
+        for candidate in local_candidates:
+            if os.path.isdir(candidate):
+                cand_files = {k: os.path.join(candidate, filenames[k]) for k in needed_keys}
+                if all(os.path.exists(cand_files[k]) for k in needed_keys):
+                    try:
+                        os.makedirs(model_dir, exist_ok=True)
+                        for k in needed_keys:
+                            if not os.path.exists(paths[k]):
+                                shutil.copy2(cand_files[k], paths[k])
+                    except OSError:
+                        return cand_files
+                    break
+
+    for key in needed_keys:
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+
+    return paths
+
+
+# ==============================================================================
+# VISAI OpenSpeech forced alignment (CTC log-probability head)
+# ==============================================================================
+
+# The CTC log-probability graph (encoder output -> CTC log-probs) is published in the official VISAI repo (model files
+# under CC BY-SA 4.0), pinned here to one commit and checked by SHA-256. It is FP32 for every precision: the INT8 /
+# INT4 encoders take and give FP32 tensors. A mirror (for example the PyThaiNLP repo) could host the same file: pass
+# its URL in `urls`; the SHA-256 check still applies.
+VISAI_CTC_LP_REVISION = "60b38667eb8ba881d532c18037aa3228a5f82e85"
+VISAI_CTC_LP_SHA256 = "659f5012a90d358b978ca92590017660b9860298be66fc412005ab0732cee90a"
+DEFAULT_VISAI_CTC_LP_URL = (
+    "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview/resolve/"
+    f"{VISAI_CTC_LP_REVISION}/ctc_lp.fp32.onnx"
+)
+# SHA-256 of the comma-joined `vocab.ctc_ids` of spec.json at that revision: the vocabulary rows of the pinned head
+VISAI_CTC_IDS_SHA256 = "1a31a79f976e6a453c9775effa044bfcfd1b5b743d8b1c3a5c2b2d59a0363d95"
+VISAI_ALIGN_FILES = ("encoder", "ctc_lp", "spec", "tokenizer")
+
+
+def _sha256_file(path: str, chunk_size: int = 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(chunk_size), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def get_visai_openspeech_align_model_files(
+    model_dir: Optional[str] = None,
+    precision: str = "fp32",
+    urls: Optional[Dict[str, str]] = None,
+    keys: Tuple[str, ...] = VISAI_ALIGN_FILES,
+) -> Dict[str, str]:
+    """Ensure the files VISAI OpenSpeech forced alignment needs exist locally, downloading if missing.
+
+    Alignment runs the full offline encoder (the graph the attention decoder mode uses, which also returns the encoder
+    output) and the CTC log-probability graph `ctc_lp.fp32.onnx` on that output. Like
+    `get_visai_openspeech_offline_model_files`, files are first looked for in local candidate folders. The CTC graph
+    comes from a pinned revision of VISAI-AI/visai-openspeech-offline-flash-preview and its SHA-256 is checked after
+    download (a mismatching file is removed).
+
+    :param model_dir: Directory to store/load model files (default: the offline model directory).
+    :param precision: Encoder precision: "fp32" (default), "int8", or "int4". The CTC graph is always FP32.
+    :param urls: Optional custom URL mapping with keys "encoder", "ctc_lp", "spec" and "tokenizer".
+    :param keys: Which of the files to ensure (default: all four).
+    :return: Dictionary of local file paths for `keys`.
+    """
+    precision = (precision or "fp32").lower()
+    if precision not in ("fp32", "int8", "int4"):
+        raise ValueError(
+            f"Unsupported precision for VISAI OpenSpeech Offline: {precision}. Choose 'fp32', 'int8', or 'int4'."
+        )
+    bad = [k for k in keys if k not in VISAI_ALIGN_FILES]
+    if bad:
+        raise ValueError(f"Unknown alignment file keys {bad}; choose from {list(VISAI_ALIGN_FILES)}")
+    if urls is None:
+        base = _VISAI_OFFLINE_FP32_BASE if precision == "fp32" else _VISAI_OFFLINE_QUANT_BASE
+        urls = dict(_build_visai_offline_urls(base, precision))
+        urls["ctc_lp"] = DEFAULT_VISAI_CTC_LP_URL
+    filenames = dict(_build_visai_offline_filenames(precision))
+    filenames["ctc_lp"] = "ctc_lp.fp32.onnx"
+
+    if model_dir is None:
+        model_dir = os.path.join(get_pythaiasr_path(), "visai-openspeech-offline-flash-preview-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+    try:
+        os.makedirs(model_dir, exist_ok=True)
+    except OSError:
+        pass
+
+    cand_names = [
+        "visai-openspeech-offline-flash-preview-onnx",
+        "visai-openspeech-offline-flash-preview",
+        "pythaiasr-visai-openspeech-offline-flash-preview-onnx",
+    ]
+    cand_dirs = []
+    for name in cand_names:
+        for candidate in (os.path.abspath(name), os.path.abspath(os.path.join(os.path.dirname(__file__), "..", name))):
+            if os.path.isdir(candidate) and candidate != model_dir and candidate not in cand_dirs:
+                cand_dirs.append(candidate)
+
+    paths = {key: os.path.join(model_dir, filenames[key]) for key in keys}
+    for key in keys:
+        if key == "ctc_lp":
+            paths[key] = _ensure_ctc_lp(
+                paths[key], urls.get(key), [os.path.join(c, filenames[key]) for c in cand_dirs]
+            )
+            continue
+        if os.path.exists(paths[key]):
+            continue
+        for c in cand_dirs:  # local candidates first, as for the offline model files
+            src = os.path.join(c, filenames[key])
+            if os.path.exists(src):
+                try:
+                    shutil.copy2(src, paths[key])
+                except OSError:
+                    paths[key] = src
+                break
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+    return paths
+
+
+def _ensure_ctc_lp(dest: str, url: Optional[str], candidates) -> str:
+    """The pinned CTC head at `dest`, verified by SHA-256. An existing file is hashed every time; when it is missing
+    or does not match, it is replaced atomically from a verified local candidate or a verified download (both staged
+    in a unique temp file next to `dest` and checked before the rename). Raises if no verified source exists."""
+    if os.path.exists(dest):
+        if _sha256_file(dest) == VISAI_CTC_LP_SHA256:
+            return dest
+        print(f"{dest}: SHA-256 does not match the pinned CTC head; replacing it")
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+
+    def staged(fill) -> bool:
+        fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(dest)}.", suffix=".part", dir=folder)
+        os.close(fd)
+        try:
+            fill(tmp)
+            if _sha256_file(tmp) != VISAI_CTC_LP_SHA256:
+                return False
+            os.replace(tmp, dest)
+            return True
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    for src in candidates:
+        if os.path.exists(src) and _sha256_file(src) == VISAI_CTC_LP_SHA256:
+            try:
+                if staged(lambda tmp: shutil.copyfile(src, tmp)):
+                    return dest
+            except OSError:
+                return src  # read-only destination: use the verified candidate in place
+    if url:
+        if staged(lambda tmp: download_file(url, tmp)):
+            return dest
+        raise RuntimeError(
+            f"{url}: the downloaded file's SHA-256 does not match the pinned CTC head {VISAI_CTC_LP_SHA256}; "
+            "it was not installed"
+        )
+    raise RuntimeError(f"{dest}: no copy of the pinned CTC head (SHA-256 {VISAI_CTC_LP_SHA256}) is available")
