@@ -38,6 +38,7 @@ from pythaiasr.download import (
     get_visai_openspeech_streaming_model_files,
     get_visai_openspeech_align_model_files,
     get_paxa_poopeyasr_model_files,
+    get_pruksa_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -87,6 +88,14 @@ from pythaiasr.paxa_poopeyasr import (
     PaxaPoopeyASR50M,
     PoopeyASR,
     PaxaPoopeyStream,
+)
+from pythaiasr.pruksa import (
+    PruksaASR,
+    PruksaOfflineASR,
+    PruksaStreamingASR,
+    PruksaStreamASR,
+    PruksaStream,
+    extract_pruksa_features,
 )
 from pythaiasr.diarization import (
     Diarization,
@@ -143,6 +152,8 @@ class ASR:
             * *visai_openspeech_offline* (FP32/INT8/INT4, decoder or `*_ctc*`) - VISAI OpenSpeech Offline Flash Preview ONNX models
             * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models
             * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline & streaming with syllable timestamps)
+            * *pruksa* / *pruksa_offline* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Bidirectional FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
+            * *pruksa_stream* / *pruksa-stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
             * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])
@@ -252,6 +263,19 @@ class ASR:
             "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
             "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int8",
             "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int4",
+            "pruksa",
+            "pruksa_offline",
+            "pruksa-offline",
+            "pruksa_int8",
+            "pruksa-int8",
+            "geniustree/pruksa",
+            "pruksa_stream",
+            "pruksa-stream",
+            "pruksa_streaming",
+            "pruksa-streaming",
+            "pruksa_stream_int8",
+            "pruksa-stream-int8",
+            "geniustree/pruksa-stream",
         ]
         self.whisper_models = [
             "biodatlab/whisper-small-th-combined",
@@ -346,6 +370,23 @@ class ASR:
             "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int8",
             "pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx-int4",
         ]
+        self.pruksa_models = [
+            "pruksa",
+            "pruksa_offline",
+            "pruksa-offline",
+            "pruksa_int8",
+            "pruksa-int8",
+            "geniustree/pruksa",
+        ]
+        self.pruksa_stream_models = [
+            "pruksa_stream",
+            "pruksa-stream",
+            "pruksa_streaming",
+            "pruksa-streaming",
+            "pruksa_stream_int8",
+            "pruksa-stream-int8",
+            "geniustree/pruksa-stream",
+        ]
         assert self.model_name in self.support_model, f"Model {self.model_name} is not in supported models: {self.support_model}"
         self.lm = lm
 
@@ -354,6 +395,8 @@ class ASR:
         self.is_visai_offline = self.model_name in self.visai_offline_models
         self.is_visai_streaming = self.model_name in self.visai_streaming_models
         self.is_paxa_poopeyasr = self.model_name in self.paxa_poopeyasr_models
+        self.is_pruksa = self.model_name in self.pruksa_models
+        self.is_pruksa_stream = self.model_name in self.pruksa_stream_models
         self.is_nemotron = self.model_name in self.nemotron_models
         self.is_lomasub = self.model_name in self.lomasub_models
         self.is_whisper = self.model_name in self.whisper_models
@@ -432,6 +475,12 @@ class ASR:
             else:
                 prec = "fp32"
             self.model = PaxaPoopeyASR(device=dev, precision=prec)
+            self.device = dev
+            return
+
+        if self.is_pruksa or self.is_pruksa_stream:
+            dev = device if device is not None else "auto"
+            self.model = PruksaASR(streaming=self.is_pruksa_stream, device=dev)
             self.device = dev
             return
 
@@ -533,6 +582,13 @@ class ASR:
             )
 
         if getattr(self, "is_paxa_poopeyasr", False):
+            return self.model.transcribe(
+                data,
+                sampling_rate=sampling_rate,
+                return_timestamps=use_timestamps,
+            )
+
+        if getattr(self, "is_pruksa", False) or getattr(self, "is_pruksa_stream", False):
             return self.model.transcribe(
                 data,
                 sampling_rate=sampling_rate,
@@ -712,6 +768,8 @@ def asr(
         * *visai_openspeech_offline* (FP32/INT8/INT4, decoder or `*_ctc*`) - VISAI OpenSpeech Offline Flash Preview ONNX models
         * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models
         * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline & streaming with syllable timestamps)
+        * *pruksa* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Offline FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
+        * *pruksa_stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -845,6 +903,7 @@ def stream_asr(
         * *lomasub_open* / *pythainlp/pythaiasr-lomasub-open-onnx-int4* (INT4) / *lomasub_open_fp32* / *pythainlp/pythaiasr-lomasub-open-onnx* (FP32) - Lomasub Open distilled Whisper ONNX models
         * *visai_openspeech_streaming* (FP32/INT8/INT4) - VISAI OpenSpeech Streaming Flash Preview ONNX models
         * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, 0.64s chunk streaming)
+        * *pruksa_stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (0.56s chunk streaming)
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -881,6 +940,8 @@ def stream_asr(
             chunk_duration = 0.40
         elif getattr(_model, "is_paxa_poopeyasr", False):
             chunk_duration = 0.64
+        elif getattr(_model, "is_pruksa_stream", False) or getattr(_model, "is_pruksa", False):
+            chunk_duration = 0.56
         elif getattr(_model, "is_nemotron", False):
             chunk_duration = 0.56
         elif _model.is_typhoon:
@@ -908,6 +969,8 @@ def stream_asr(
         streamer = _model.model.create_stream()
     elif getattr(_model, "is_paxa_poopeyasr", False):
         streamer = _model.model.stream()
+    elif getattr(_model, "is_pruksa_stream", False) or getattr(_model, "is_pruksa", False):
+        streamer = _model.model.stream(sample_rate=sampling_rate, step_sec=chunk_duration)
 
 
     # Initialize PyAudio
@@ -1004,6 +1067,12 @@ __all__ = [
     "PaxaPoopeyASR50M",
     "PoopeyASR",
     "PaxaPoopeyStream",
+    "PruksaASR",
+    "PruksaOfflineASR",
+    "PruksaStreamingASR",
+    "PruksaStreamASR",
+    "PruksaStream",
+    "extract_pruksa_features",
     "RealtimeStreamASR",
     "StreamingTranscriber",
     "NemotronStreamingASR",
@@ -1038,6 +1107,7 @@ __all__ = [
     "get_visai_openspeech_streaming_model_files",
     "get_visai_openspeech_align_model_files",
     "get_paxa_poopeyasr_model_files",
+    "get_pruksa_model_files",
     "download_file",
 ]
 

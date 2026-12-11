@@ -1521,3 +1521,57 @@ def get_paxa_poopeyasr_model_files(
         if not os.path.exists(dest) and key in urls:
             download_file(urls[key], dest)
     return paths
+
+
+# ==============================================================================
+# Genius-Tree Pruksa & Pruksa-Stream ONNX INT8 Models (CC-BY-SA-4.0)
+# ==============================================================================
+
+_PRUKSA_OFFLINE_BASE = "https://huggingface.co/geniustree/pruksa/resolve/main/onnx_int8"
+_PRUKSA_STREAM_BASE = "https://huggingface.co/geniustree/pruksa-stream/resolve/main/onnx_int8"
+
+DEFAULT_PRUKSA_OFFLINE_URLS_INT8 = {
+    "encoder": f"{_PRUKSA_OFFLINE_BASE}/encoder_int8.onnx",
+    "decoder_joint": f"{_PRUKSA_OFFLINE_BASE}/decoder_joint_int8.onnx",
+    "tokens": f"{_PRUKSA_OFFLINE_BASE}/tokens.txt",
+}
+
+DEFAULT_PRUKSA_STREAM_URLS_INT8 = {
+    "encoder": f"{_PRUKSA_STREAM_BASE}/encoder_int8.onnx",
+    "decoder_joint": f"{_PRUKSA_STREAM_BASE}/decoder_joint_int8.onnx",
+    "tokens": f"{_PRUKSA_STREAM_BASE}/tokens.txt",
+}
+
+DEFAULT_PRUKSA_FILENAMES_INT8 = {
+    "encoder": "encoder_int8.onnx",
+    "decoder_joint": "decoder_joint_int8.onnx",
+    "tokens": "tokens.txt",
+}
+
+
+def get_pruksa_model_files(
+    streaming: bool = False,
+    model_dir: Optional[str] = None,
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure Genius-Tree Pruksa or Pruksa-Stream INT8 ONNX model files exist locally.
+
+    :param bool streaming: If True, download ``geniustree/pruksa-stream`` (560ms 128-mel);
+        otherwise download ``geniustree/pruksa`` (offline 80-mel).
+    :param Optional[str] model_dir: Directory to store/load model files.
+    :param Optional[Dict[str, str]] urls: Optional override for download URLs.
+    :return: Dictionary mapping ``encoder``, ``decoder_joint``, and ``tokens`` to local paths.
+    """
+    if model_dir is None:
+        sub = "pruksa-stream-onnx-int8" if streaming else "pruksa-onnx-int8"
+        model_dir = os.path.join(get_pythaiasr_path(), sub)
+    os.makedirs(model_dir, exist_ok=True)
+
+    if urls is None:
+        urls = DEFAULT_PRUKSA_STREAM_URLS_INT8 if streaming else DEFAULT_PRUKSA_OFFLINE_URLS_INT8
+
+    paths = {key: os.path.join(model_dir, fname) for key, fname in DEFAULT_PRUKSA_FILENAMES_INT8.items()}
+    for key, dest in paths.items():
+        if not os.path.exists(dest) and key in urls:
+            download_file(urls[key], dest)
+    return paths
