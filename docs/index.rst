@@ -113,6 +113,39 @@ syllable-level timestamps.
 .. autoclass:: PaxaPoopeyStream
    :members:
 
+Genius-Tree Pruksa & Pruksa-Stream
+----------------------------------
+
+ONNX INT8 FastConformer-RNNT Thai & Thai-English ASR models released by
+`Genius-Tree Co., Ltd. <https://geniustree.co.th>`_ under ``CC-BY-SA-4.0``
+(hosted directly at `geniustree/pruksa <https://huggingface.co/geniustree/pruksa>`_ and
+`geniustree/pruksa-stream <https://huggingface.co/geniustree/pruksa-stream>`_).
+Supports Thai, English, Thai-English code-switching, and Isan dialect with pure NumPy +
+ONNX Runtime CPU/GPU inference (~632 MB INT8, zero PyTorch/NeMo dependency).
+
+- **Offline (618M, 80-mel Bidirectional)**: ``pruksa`` / ``pruksa_offline`` / ``geniustree/pruksa``
+- **Streaming (619M, 128-mel 560ms)**: ``pruksa_stream`` / ``pruksa-stream`` / ``geniustree/pruksa-stream``
+
+.. code-block:: python
+
+    from pythaiasr import asr, PruksaASR
+
+    # Offline transcription
+    print(asr("sample.wav", model="pruksa"))
+
+    # Streaming 560ms transcription with timestamps
+    res = asr("sample.wav", model="pruksa_stream", return_timestamps=True)
+    print(res["text"])
+
+.. autoclass:: PruksaASR
+   :members:
+
+.. autoclass:: PruksaStreamingASR
+   :members:
+
+.. autoclass:: PruksaStream
+   :members:
+
 Forced alignment
 ----------------
 
@@ -222,6 +255,8 @@ Model Download & Cache Utilities
 .. autofunction:: get_visai_openspeech_align_model_files
 
 .. autofunction:: get_paxa_poopeyasr_model_files
+
+.. autofunction:: get_pruksa_model_files
 
 .. autofunction:: get_lomasub_asr_model_files
 
