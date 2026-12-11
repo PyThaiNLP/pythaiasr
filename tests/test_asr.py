@@ -383,7 +383,9 @@ class TestKhaveePackage(unittest.TestCase):
         }
 
         orig_model = pythaiasr._model
+        orig_model_name = pythaiasr._model_name
         pythaiasr._model = mock_asr
+        pythaiasr._model_name = "typhoon_asr"
         try:
             res = asr("dummy.wav", return_timestamps=True)
             self.assertIsInstance(res, dict)
@@ -406,6 +408,7 @@ class TestKhaveePackage(unittest.TestCase):
             )
         finally:
             pythaiasr._model = orig_model
+            pythaiasr._model_name = orig_model_name
 
     def test_asr_whisper_timestamps_mock(self):
         """Test Whisper branch of ASR.__call__ with timestamps."""
