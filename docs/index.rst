@@ -146,6 +146,35 @@ ONNX Runtime CPU/GPU inference (~632 MB INT8, zero PyTorch/NeMo dependency).
 .. autoclass:: PruksaStream
    :members:
 
+OpenThai2.1 ASR
+---------------
+
+Open-weight Thai ASR models from iApp Technology, released under the
+`OpenThai Community License 1.1 <https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205/blob/main/LICENSE>`_
+(not an OSI-approved open-source licence; read it before use).
+
+- **OpenThai2.1 ASR Edge** (33M FastConformer, TDT + CTC heads, ONNX Runtime on a CPU):
+  ``openthai_asr_edge`` / ``iapp/OpenThai2.1-ASR-Edge-20261205`` (TDT head), ``openthai_asr_edge_ctc`` (CTC head).
+  The ONNX files come from the ``onnx/`` folder of
+  `iapp/OpenThai2.1-ASR-Edge-20261205 <https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205>`_.
+- **OpenThai2.1 ASR Offline** (809M Whisper, requires ``pythaiasr[torch]``):
+  ``openthai_asr_offline`` / ``iapp/OpenThai2.1-ASR-Offline-20261212``.
+- **OpenThai2.1 ASR Streaming** (``iapp/OpenThai2.1-ASR-Streaming-20261202``) needs NVIDIA NeMo and is not wrapped;
+  see its `model card <https://huggingface.co/iapp/OpenThai2.1-ASR-Streaming-20261202>`_.
+
+.. code-block:: python
+
+    from pythaiasr import asr, OpenThaiASREdge
+
+    print(asr("sample.wav", model="openthai_asr_edge"))
+    print(asr("sample.wav", model="openthai_asr_offline"))
+
+    engine = OpenThaiASREdge(decoder="ctc")
+    print(engine.transcribe("sample.wav"))
+
+.. autoclass:: OpenThaiASREdge
+   :members:
+
 Forced alignment
 ----------------
 

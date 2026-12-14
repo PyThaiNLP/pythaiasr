@@ -1575,3 +1575,60 @@ def get_pruksa_model_files(
         if not os.path.exists(dest) and key in urls:
             download_file(urls[key], dest)
     return paths
+
+
+# ==============================================================================
+# OpenThai2.1 ASR Edge ONNX Models (iApp Technology, OpenThai Community License 1.1)
+# ==============================================================================
+
+OPENTHAI_ASR_EDGE_REPO = "iapp/OpenThai2.1-ASR-Edge-20261205"
+_OPENTHAI_ASR_EDGE_BASE = f"https://huggingface.co/{OPENTHAI_ASR_EDGE_REPO}/resolve/main/onnx"
+
+DEFAULT_OPENTHAI_ASR_EDGE_FILENAMES = {
+    "encoder": "encoder.onnx",
+    "decoder_joint": "decoder_joint.onnx",
+    "ctc": "ctc.onnx",
+    "tokenizer": "tokenizer.model",
+    "meta": "meta.json",
+}
+
+DEFAULT_OPENTHAI_ASR_EDGE_URLS = {
+    key: f"{_OPENTHAI_ASR_EDGE_BASE}/{fname}" for key, fname in DEFAULT_OPENTHAI_ASR_EDGE_FILENAMES.items()
+}
+
+
+def get_openthai_asr_edge_model_files(
+    decoder: str = "tdt",
+    model_dir: Optional[str] = None,
+    urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Ensure the OpenThai2.1 ASR Edge ONNX files exist locally.
+
+    The files are the ``onnx/`` folder of https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205 and are
+    downloaded to ``~/pythaiasr-data/openthai2.1-asr-edge-onnx/`` if missing. The TDT head needs the encoder
+    (115 MB) and the decoder/joint graph (26 MB); the CTC head is one graph with its own encoder (117 MB).
+
+    :param str decoder: ``"tdt"`` (default) or ``"ctc"``: download only the graphs that head needs.
+    :param Optional[str] model_dir: Directory to store/load model files.
+    :param Optional[Dict[str, str]] urls: Optional override for download URLs.
+    :return: Dictionary mapping ``encoder``, ``decoder_joint``, ``ctc``, ``tokenizer`` and ``meta`` to local paths.
+    """
+    decoder = (decoder or "tdt").lower()
+    if decoder not in ("tdt", "ctc"):
+        raise ValueError(f"Unsupported decoder for OpenThai2.1 ASR Edge: {decoder}. Choose 'tdt' or 'ctc'.")
+
+    if model_dir is None:
+        model_dir = os.path.join(get_pythaiasr_path(), "openthai2.1-asr-edge-onnx")
+    else:
+        model_dir = os.path.abspath(os.path.expanduser(model_dir))
+    os.makedirs(model_dir, exist_ok=True)
+
+    if urls is None:
+        urls = DEFAULT_OPENTHAI_ASR_EDGE_URLS
+
+    paths = {key: os.path.join(model_dir, fname) for key, fname in DEFAULT_OPENTHAI_ASR_EDGE_FILENAMES.items()}
+    needed = ["tokenizer", "meta"] + (["ctc"] if decoder == "ctc" else ["encoder", "decoder_joint"])
+    for key in needed:
+        if not os.path.exists(paths[key]) and key in urls:
+            download_file(urls[key], paths[key])
+    return paths
