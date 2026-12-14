@@ -39,6 +39,7 @@ from pythaiasr.download import (
     get_visai_openspeech_align_model_files,
     get_paxa_poopeyasr_model_files,
     get_pruksa_model_files,
+    get_openthai_asr_edge_model_files,
     download_file,
 )
 from pythaiasr.typhoon import (
@@ -97,6 +98,7 @@ from pythaiasr.pruksa import (
     PruksaStream,
     extract_pruksa_features,
 )
+from pythaiasr.openthai import OpenThaiASREdge, OpenThaiEdgeASR
 from pythaiasr.diarization import (
     Diarization,
     NemotronDiarization,
@@ -110,6 +112,26 @@ from pythaiasr.diarization import (
 
 # Friendly aliases
 TyphoonASR = FastConformerRNNT
+
+# OpenThai2.1 ASR (iApp Technology): open weights under the OpenThai Community License 1.1
+OPENTHAI_ASR_OFFLINE = "iapp/OpenThai2.1-ASR-Offline-20261212"
+OPENTHAI_ASR_EDGE = "iapp/OpenThai2.1-ASR-Edge-20261205"
+OPENTHAI_ASR_OFFLINE_MODELS = (
+    "openthai_asr_offline",
+    "openthai-asr-offline",
+    OPENTHAI_ASR_OFFLINE,
+)
+OPENTHAI_ASR_EDGE_MODELS = (
+    "openthai_asr_edge",
+    "openthai-asr-edge",
+    OPENTHAI_ASR_EDGE,
+    "openthai_asr_edge_ctc",
+    "openthai-asr-edge-ctc",
+)
+# Short names of Hugging Face Transformers models -> Hugging Face model id
+_HF_MODEL_IDS = {name: OPENTHAI_ASR_OFFLINE for name in OPENTHAI_ASR_OFFLINE_MODELS}
+# Extra `generate()` arguments per Hugging Face model id (as in the model card's usage example)
+_WHISPER_GENERATE_KWARGS = {OPENTHAI_ASR_OFFLINE: {"language": "th", "task": "transcribe"}}
 
 
 
@@ -154,6 +176,8 @@ class ASR:
             * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline & streaming with syllable timestamps)
             * *pruksa* / *pruksa_offline* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Bidirectional FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
             * *pruksa_stream* / *pruksa-stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
+            * *openthai_asr_edge* / *iapp/OpenThai2.1-ASR-Edge-20261205* (TDT head) / *openthai_asr_edge_ctc* (CTC head) - OpenThai2.1 ASR Edge 33M FastConformer ONNX model (CPU; open weights, OpenThai Community License 1.1)
+            * *openthai_asr_offline* / *iapp/OpenThai2.1-ASR-Offline-20261212* - OpenThai2.1 ASR Offline 809M Whisper model (open weights, OpenThai Community License 1.1; requires pythaiasr[torch])
             * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])
             * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])
@@ -276,13 +300,17 @@ class ASR:
             "pruksa_stream_int8",
             "pruksa-stream-int8",
             "geniustree/pruksa-stream",
+            *OPENTHAI_ASR_EDGE_MODELS,
+            *OPENTHAI_ASR_OFFLINE_MODELS,
         ]
         self.whisper_models = [
             "biodatlab/whisper-small-th-combined",
             "biodatlab/whisper-th-medium-combined",
             "biodatlab/whisper-th-large-combined",
             "biodatlab/whisper-th-medium-timestamp",
+            *OPENTHAI_ASR_OFFLINE_MODELS,
         ]
+        self.openthai_edge_models = list(OPENTHAI_ASR_EDGE_MODELS)
         self.typhoon_models = [
             "typhoon_asr",
             "typhoon-asr-realtime",
@@ -397,6 +425,7 @@ class ASR:
         self.is_paxa_poopeyasr = self.model_name in self.paxa_poopeyasr_models
         self.is_pruksa = self.model_name in self.pruksa_models
         self.is_pruksa_stream = self.model_name in self.pruksa_stream_models
+        self.is_openthai_edge = self.model_name in self.openthai_edge_models
         self.is_nemotron = self.model_name in self.nemotron_models
         self.is_lomasub = self.model_name in self.lomasub_models
         self.is_whisper = self.model_name in self.whisper_models
@@ -484,6 +513,13 @@ class ASR:
             self.device = dev
             return
 
+        if self.is_openthai_edge:
+            dev = device if device is not None else "auto"
+            decoder = "ctc" if self.model_name.endswith("ctc") else "tdt"
+            self.model = OpenThaiASREdge(decoder=decoder, device=dev)
+            self.device = dev
+            return
+
 
         if torch is None or torchaudio is None:
             raise ImportError(
@@ -498,8 +534,10 @@ class ASR:
 
         if self.is_whisper:
             from transformers import WhisperProcessor, WhisperForConditionalGeneration
-            self.processor = WhisperProcessor.from_pretrained(self.model_name)
-            self.model = WhisperForConditionalGeneration.from_pretrained(self.model_name).to(self.device)
+            hf_model_id = _HF_MODEL_IDS.get(self.model_name, self.model_name)
+            self.whisper_generate_kwargs = dict(_WHISPER_GENERATE_KWARGS.get(hf_model_id, {}))
+            self.processor = WhisperProcessor.from_pretrained(hf_model_id)
+            self.model = WhisperForConditionalGeneration.from_pretrained(hf_model_id).to(self.device)
         elif not self.lm:
             from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
             self.processor = Wav2Vec2Processor.from_pretrained(self.model_name)
@@ -595,6 +633,13 @@ class ASR:
                 return_timestamps=use_timestamps,
             )
 
+        if getattr(self, "is_openthai_edge", False):
+            return self.model.transcribe(
+                data,
+                sampling_rate=sampling_rate,
+                return_timestamps=use_timestamps,
+            )
+
 
 
         b = {}
@@ -618,7 +663,9 @@ class ASR:
             input_features = input_features.to(self.device)
             
             if use_timestamps:
-                predicted_ids = self.model.generate(input_features, return_timestamps=True)
+                predicted_ids = self.model.generate(
+                    input_features, return_timestamps=True, **getattr(self, "whisper_generate_kwargs", {})
+                )
                 pred_cpu = predicted_ids[0].cpu() if hasattr(predicted_ids[0], "cpu") else predicted_ids[0]
                 chunks = []
                 txt = ""
@@ -664,7 +711,7 @@ class ASR:
                     "timestamps": chunks,
                 }
             else:
-                predicted_ids = self.model.generate(input_features)
+                predicted_ids = self.model.generate(input_features, **getattr(self, "whisper_generate_kwargs", {}))
                 txt = self.processor.batch_decode(predicted_ids, skip_special_tokens=True)[0]
                 return txt
         else:
@@ -770,6 +817,8 @@ def asr(
         * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline & streaming with syllable timestamps)
         * *pruksa* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Offline FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
         * *pruksa_stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)
+        * *openthai_asr_edge* / *iapp/OpenThai2.1-ASR-Edge-20261205* (TDT head) / *openthai_asr_edge_ctc* (CTC head) - OpenThai2.1 ASR Edge 33M FastConformer ONNX model (CPU; open weights, OpenThai Community License 1.1)
+        * *openthai_asr_offline* / *iapp/OpenThai2.1-ASR-Offline-20261212* - OpenThai2.1 ASR Offline 809M Whisper model (open weights, OpenThai Community License 1.1; requires pythaiasr[torch])
         * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])
         * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])
@@ -1073,6 +1122,8 @@ __all__ = [
     "PruksaStreamASR",
     "PruksaStream",
     "extract_pruksa_features",
+    "OpenThaiASREdge",
+    "OpenThaiEdgeASR",
     "RealtimeStreamASR",
     "StreamingTranscriber",
     "NemotronStreamingASR",
@@ -1108,6 +1159,7 @@ __all__ = [
     "get_visai_openspeech_align_model_files",
     "get_paxa_poopeyasr_model_files",
     "get_pruksa_model_files",
+    "get_openthai_asr_edge_model_files",
     "download_file",
 ]
 

@@ -109,6 +109,11 @@ print(asr(file, model="pruksa"))
 # print(asr(file, model="geniustree/pruksa"))
 # print(asr(file, model="geniustree/pruksa-stream"))
 
+# Use OpenThai2.1 ASR Edge (33M FastConformer TDT+CTC ONNX, runs on a CPU; open weights, see "OpenThai2.1 ASR" below)
+print(asr(file, model="openthai_asr_edge"))
+# print(asr(file, model="openthai_asr_edge_ctc"))
+# print(asr(file, model="iapp/OpenThai2.1-ASR-Edge-20261205"))
+
 # With timestamps (returns dictionary with 'text', 'chunks', and 'timestamps')
 result = asr(file, return_timestamps=True)
 print(result["text"])
@@ -119,8 +124,50 @@ for chunk in result["chunks"]:
 # print(asr(file, model="airesearch/wav2vec2-large-xlsr-53-th"))
 # print(asr(file, model="biodatlab/whisper-small-th-combined"))
 # print(asr(file, model="biodatlab/whisper-th-medium-timestamp", return_timestamps=True))
+# print(asr(file, model="openthai_asr_offline"))  # iapp/OpenThai2.1-ASR-Offline-20261212, see "OpenThai2.1 ASR" below
 
 ```
+
+### OpenThai2.1 ASR
+
+Three open-weight Thai models from iApp Technology. PyThaiASR runs two of them:
+
+| Model | For | `model=` | Install |
+| --- | --- | --- | --- |
+| [OpenThai2.1 ASR Offline](https://huggingface.co/iapp/OpenThai2.1-ASR-Offline-20261212) (`iapp/OpenThai2.1-ASR-Offline-20261212`) | recorded audio; 809M Whisper model (Hugging Face Transformers) | `openthai_asr_offline` | `pip install pythaiasr[torch]` |
+| [OpenThai2.1 ASR Edge](https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205) (`iapp/OpenThai2.1-ASR-Edge-20261205`) | CPU; 33M FastConformer model on ONNX Runtime | `openthai_asr_edge` (TDT head), `openthai_asr_edge_ctc` (CTC head) | included in `pip install pythaiasr` |
+| [OpenThai2.1 ASR Streaming](https://huggingface.co/iapp/OpenThai2.1-ASR-Streaming-20261202) (`iapp/OpenThai2.1-ASR-Streaming-20261202`) | live captions; 0.64B NeMo cache-aware streaming transducer | not available in PyThaiASR | see its [model card](https://huggingface.co/iapp/OpenThai2.1-ASR-Streaming-20261202#use) |
+
+```python
+from pythaiasr import asr, OpenThaiASREdge
+
+print(asr("sample.wav", model="openthai_asr_edge"))     # downloads the onnx/ files (141 MB) on first use
+print(asr("sample.wav", model="openthai_asr_offline"))  # needs pythaiasr[torch]; downloads 3.2 GB on first use
+
+engine = OpenThaiASREdge(decoder="ctc", num_threads=4)  # the CTC head: one 117 MB graph, faster, a little less accurate
+print(engine.transcribe("meeting.wav"))                 # audio longer than 300 s is cut at pauses
+```
+
+- **Edge** needs only numpy, soundfile and ONNX Runtime (no PyTorch, no NeMo). The files come from the `onnx/` folder
+  of the model repository and are stored in `~/pythaiasr-data/openthai2.1-asr-edge-onnx/`. The output is Thai text
+  without punctuation, with numbers written as words. With `return_timestamps=True`, the times are the positions of
+  the decoded tokens at 80 ms resolution; the model card notes that timestamps were not tested.
+- **Offline** runs through the Whisper path above with `language="th"` and `task="transcribe"`; the decoding settings
+  stored in the model's `generation_config.json` (beam search) apply. Like the other Whisper models here, `asr()`
+  reads the first 30 s of the audio; the model card has a script for longer recordings. `return_timestamps=True`
+  returns the text with an empty `chunks` list for this model. With torchaudio 2.9 or later, reading an audio file
+  needs `pip install torchcodec`; a numpy array works without it.
+- **Streaming** needs NVIDIA NeMo and is not wrapped by PyThaiASR. Its model card explains the install and how to
+  transcribe numpy arrays with `target_lang="th-TH"` (or `"th-mix"` to write English words in Latin letters).
+
+**Licence:** the weights of all three models are released by iApp Technology under the
+[OpenThai Community License 1.1](https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205/blob/main/LICENSE), not
+under PyThaiASR's Apache-2.0 licence. They are open weights; the licence is not an OSI-approved open-source licence.
+It allows anyone to use the models for research, teaching, personal use and testing, and allows commercial use by
+individuals and organisations whose annual revenue, counted with their affiliates, is USD 10 million or less (for a
+government body, public institution or non-profit, its annual budget or expenditure counts instead, whichever is
+larger). Larger organisations need an Enterprise License from iApp before commercial use (contact on the model
+cards). Read the licence before you use the models.
 
 ### Live Audio Streaming
 
@@ -356,6 +403,8 @@ stream_asr(
 - *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* / *paxalabs/paxa-poopeyasr-50m* - Paxa PoopeyASR 50M ONNX models (Thai, English, Thai-English code-switching, Isan; offline & live streaming with syllable-level timestamps)
 - *pruksa* / *pruksa_offline* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Offline FastConformer-RNNT INT8 ONNX model (Thai, English, Thai-English code-switching, Isan; CC-BY-SA-4.0)
 - *pruksa_stream* / *pruksa-stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT INT8 ONNX model (Thai, English, Thai-English code-switching, Isan; offline & 560ms streaming; CC-BY-SA-4.0)
+- *openthai_asr_edge* / *iapp/OpenThai2.1-ASR-Edge-20261205* (TDT head) / *openthai_asr_edge_ctc* (CTC head) - OpenThai2.1 ASR Edge 33M FastConformer ONNX model (CPU; open weights, OpenThai Community License 1.1)
+- *openthai_asr_offline* / *iapp/OpenThai2.1-ASR-Offline-20261212* - OpenThai2.1 ASR Offline 809M Whisper model (open weights, OpenThai Community License 1.1; requires pythaiasr[torch])
 - *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])
 - *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (requires pythaiasr[torch])
 - *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (requires pythaiasr[torch])
@@ -376,6 +425,8 @@ You can read about models from the list:
 - [*pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx* (upstream: *paxalabs/paxa-poopeyasr-50m*, [GitHub](https://github.com/paxalabs/paxa-poopeyasr)) - Paxa PoopeyASR 50M ONNX (FP32, INT8, INT4)](https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx)
 - [*geniustree/pruksa* - Genius-Tree Pruksa 618M Offline FastConformer-RNNT INT8 ONNX (CC-BY-SA-4.0)](https://huggingface.co/geniustree/pruksa)
 - [*geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT INT8 ONNX (CC-BY-SA-4.0)](https://huggingface.co/geniustree/pruksa-stream)
+- [*iapp/OpenThai2.1-ASR-Edge-20261205* - OpenThai2.1 ASR Edge 33M FastConformer TDT+CTC, NeMo and ONNX (OpenThai Community License 1.1)](https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205)
+- [*iapp/OpenThai2.1-ASR-Offline-20261212* - OpenThai2.1 ASR Offline 809M Whisper (OpenThai Community License 1.1)](https://huggingface.co/iapp/OpenThai2.1-ASR-Offline-20261212)
 - [*airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model](https://medium.com/airesearch-in-th/airesearch-in-th-3c1019a99cd)
 - [*annaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model](https://huggingface.co/wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm) 
 - [*wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model](https://huggingface.co/wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut)
