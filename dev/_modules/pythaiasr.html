@@ -5,14 +5,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pythaiasr &mdash; PyThaiASR 92b8a5e documentation</title>
+  <title>pythaiasr &mdash; PyThaiASR 94bf786 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
 
   
       <script src="../_static/jquery.js?v=5d32c60e"></script>
       <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../_static/documentation_options.js?v=5a8e8af0"></script>
+      <script src="../_static/documentation_options.js?v=57fbd9ad"></script>
       <script src="../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/js/theme.js"></script>
@@ -107,6 +107,7 @@
     <span class="n">get_visai_openspeech_align_model_files</span><span class="p">,</span>
     <span class="n">get_paxa_poopeyasr_model_files</span><span class="p">,</span>
     <span class="n">get_pruksa_model_files</span><span class="p">,</span>
+    <span class="n">get_openthai_asr_edge_model_files</span><span class="p">,</span>
     <span class="n">download_file</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.typhoon</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -165,6 +166,7 @@
     <span class="n">PruksaStream</span><span class="p">,</span>
     <span class="n">extract_pruksa_features</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.openthai</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenThaiASREdge</span><span class="p">,</span> <span class="n">OpenThaiEdgeASR</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pythaiasr.diarization</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">Diarization</span><span class="p">,</span>
     <span class="n">NemotronDiarization</span><span class="p">,</span>
@@ -178,6 +180,26 @@
 
 <span class="c1"># Friendly aliases</span>
 <span class="n">TyphoonASR</span> <span class="o">=</span> <span class="n">FastConformerRNNT</span>
+
+<span class="c1"># OpenThai2.1 ASR (iApp Technology): open weights under the OpenThai Community License 1.1</span>
+<span class="n">OPENTHAI_ASR_OFFLINE</span> <span class="o">=</span> <span class="s2">"iapp/OpenThai2.1-ASR-Offline-20261212"</span>
+<span class="n">OPENTHAI_ASR_EDGE</span> <span class="o">=</span> <span class="s2">"iapp/OpenThai2.1-ASR-Edge-20261205"</span>
+<span class="n">OPENTHAI_ASR_OFFLINE_MODELS</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"openthai_asr_offline"</span><span class="p">,</span>
+    <span class="s2">"openthai-asr-offline"</span><span class="p">,</span>
+    <span class="n">OPENTHAI_ASR_OFFLINE</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">OPENTHAI_ASR_EDGE_MODELS</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"openthai_asr_edge"</span><span class="p">,</span>
+    <span class="s2">"openthai-asr-edge"</span><span class="p">,</span>
+    <span class="n">OPENTHAI_ASR_EDGE</span><span class="p">,</span>
+    <span class="s2">"openthai_asr_edge_ctc"</span><span class="p">,</span>
+    <span class="s2">"openthai-asr-edge-ctc"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="c1"># Short names of Hugging Face Transformers models -&gt; Hugging Face model id</span>
+<span class="n">_HF_MODEL_IDS</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="n">OPENTHAI_ASR_OFFLINE</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">OPENTHAI_ASR_OFFLINE_MODELS</span><span class="p">}</span>
+<span class="c1"># Extra `generate()` arguments per Hugging Face model id (as in the model card's usage example)</span>
+<span class="n">_WHISPER_GENERATE_KWARGS</span> <span class="o">=</span> <span class="p">{</span><span class="n">OPENTHAI_ASR_OFFLINE</span><span class="p">:</span> <span class="p">{</span><span class="s2">"language"</span><span class="p">:</span> <span class="s2">"th"</span><span class="p">,</span> <span class="s2">"task"</span><span class="p">:</span> <span class="s2">"transcribe"</span><span class="p">}}</span>
 
 
 
@@ -226,6 +248,8 @@
 <span class="sd">            * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline &amp; streaming with syllable timestamps)</span>
 <span class="sd">            * *pruksa* / *pruksa_offline* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Bidirectional FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)</span>
 <span class="sd">            * *pruksa_stream* / *pruksa-stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)</span>
+<span class="sd">            * *openthai_asr_edge* / *iapp/OpenThai2.1-ASR-Edge-20261205* (TDT head) / *openthai_asr_edge_ctc* (CTC head) - OpenThai2.1 ASR Edge 33M FastConformer ONNX model (CPU; open weights, OpenThai Community License 1.1)</span>
+<span class="sd">            * *openthai_asr_offline* / *iapp/OpenThai2.1-ASR-Offline-20261212* - OpenThai2.1 ASR Offline 809M Whisper model (open weights, OpenThai Community License 1.1; requires pythaiasr[torch])</span>
 <span class="sd">            * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
 <span class="sd">            * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) + language model (requires pythaiasr[torch])</span>
 <span class="sd">            * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) + language model (requires pythaiasr[torch])</span>
@@ -348,13 +372,17 @@
             <span class="s2">"pruksa_stream_int8"</span><span class="p">,</span>
             <span class="s2">"pruksa-stream-int8"</span><span class="p">,</span>
             <span class="s2">"geniustree/pruksa-stream"</span><span class="p">,</span>
+            <span class="o">*</span><span class="n">OPENTHAI_ASR_EDGE_MODELS</span><span class="p">,</span>
+            <span class="o">*</span><span class="n">OPENTHAI_ASR_OFFLINE_MODELS</span><span class="p">,</span>
         <span class="p">]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">whisper_models</span> <span class="o">=</span> <span class="p">[</span>
             <span class="s2">"biodatlab/whisper-small-th-combined"</span><span class="p">,</span>
             <span class="s2">"biodatlab/whisper-th-medium-combined"</span><span class="p">,</span>
             <span class="s2">"biodatlab/whisper-th-large-combined"</span><span class="p">,</span>
             <span class="s2">"biodatlab/whisper-th-medium-timestamp"</span><span class="p">,</span>
+            <span class="o">*</span><span class="n">OPENTHAI_ASR_OFFLINE_MODELS</span><span class="p">,</span>
         <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">openthai_edge_models</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">OPENTHAI_ASR_EDGE_MODELS</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">typhoon_models</span> <span class="o">=</span> <span class="p">[</span>
             <span class="s2">"typhoon_asr"</span><span class="p">,</span>
             <span class="s2">"typhoon-asr-realtime"</span><span class="p">,</span>
@@ -469,6 +497,7 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">is_paxa_poopeyasr</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">paxa_poopeyasr_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_pruksa</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">pruksa_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_pruksa_stream</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">pruksa_stream_models</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">is_openthai_edge</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">openthai_edge_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_nemotron</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">nemotron_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_lomasub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">lomasub_models</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">is_whisper</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">whisper_models</span>
@@ -556,6 +585,13 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
             <span class="k">return</span>
 
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_openthai_edge</span><span class="p">:</span>
+            <span class="n">dev</span> <span class="o">=</span> <span class="n">device</span> <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"auto"</span>
+            <span class="n">decoder</span> <span class="o">=</span> <span class="s2">"ctc"</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"ctc"</span><span class="p">)</span> <span class="k">else</span> <span class="s2">"tdt"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">OpenThaiASREdge</span><span class="p">(</span><span class="n">decoder</span><span class="o">=</span><span class="n">decoder</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">dev</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">device</span> <span class="o">=</span> <span class="n">dev</span>
+            <span class="k">return</span>
+
 
         <span class="k">if</span> <span class="n">torch</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">torchaudio</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span>
@@ -570,8 +606,10 @@
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">is_whisper</span><span class="p">:</span>
             <span class="kn">from</span><span class="w"> </span><span class="nn">transformers</span><span class="w"> </span><span class="kn">import</span> <span class="n">WhisperProcessor</span><span class="p">,</span> <span class="n">WhisperForConditionalGeneration</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">processor</span> <span class="o">=</span> <span class="n">WhisperProcessor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">WhisperForConditionalGeneration</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
+            <span class="n">hf_model_id</span> <span class="o">=</span> <span class="n">_HF_MODEL_IDS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">whisper_generate_kwargs</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">_WHISPER_GENERATE_KWARGS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">hf_model_id</span><span class="p">,</span> <span class="p">{}))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">processor</span> <span class="o">=</span> <span class="n">WhisperProcessor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="n">hf_model_id</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">WhisperForConditionalGeneration</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="n">hf_model_id</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
         <span class="k">elif</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">lm</span><span class="p">:</span>
             <span class="kn">from</span><span class="w"> </span><span class="nn">transformers</span><span class="w"> </span><span class="kn">import</span> <span class="n">Wav2Vec2ForCTC</span><span class="p">,</span> <span class="n">Wav2Vec2Processor</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">processor</span> <span class="o">=</span> <span class="n">Wav2Vec2Processor</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_name</span><span class="p">)</span>
@@ -677,6 +715,13 @@
                 <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
             <span class="p">)</span>
 
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"is_openthai_edge"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">transcribe</span><span class="p">(</span>
+                <span class="n">data</span><span class="p">,</span>
+                <span class="n">sampling_rate</span><span class="o">=</span><span class="n">sampling_rate</span><span class="p">,</span>
+                <span class="n">return_timestamps</span><span class="o">=</span><span class="n">use_timestamps</span><span class="p">,</span>
+            <span class="p">)</span>
+
 
 
         <span class="n">b</span> <span class="o">=</span> <span class="p">{}</span>
@@ -700,7 +745,9 @@
             <span class="n">input_features</span> <span class="o">=</span> <span class="n">input_features</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">device</span><span class="p">)</span>
             
             <span class="k">if</span> <span class="n">use_timestamps</span><span class="p">:</span>
-                <span class="n">predicted_ids</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="n">input_features</span><span class="p">,</span> <span class="n">return_timestamps</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                <span class="n">predicted_ids</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span>
+                    <span class="n">input_features</span><span class="p">,</span> <span class="n">return_timestamps</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="o">**</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"whisper_generate_kwargs"</span><span class="p">,</span> <span class="p">{})</span>
+                <span class="p">)</span>
                 <span class="n">pred_cpu</span> <span class="o">=</span> <span class="n">predicted_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span> <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">predicted_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"cpu"</span><span class="p">)</span> <span class="k">else</span> <span class="n">predicted_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
                 <span class="n">chunks</span> <span class="o">=</span> <span class="p">[]</span>
                 <span class="n">txt</span> <span class="o">=</span> <span class="s2">""</span>
@@ -746,7 +793,7 @@
                     <span class="s2">"timestamps"</span><span class="p">:</span> <span class="n">chunks</span><span class="p">,</span>
                 <span class="p">}</span>
             <span class="k">else</span><span class="p">:</span>
-                <span class="n">predicted_ids</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="n">input_features</span><span class="p">)</span>
+                <span class="n">predicted_ids</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="n">input_features</span><span class="p">,</span> <span class="o">**</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"whisper_generate_kwargs"</span><span class="p">,</span> <span class="p">{}))</span>
                 <span class="n">txt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">processor</span><span class="o">.</span><span class="n">batch_decode</span><span class="p">(</span><span class="n">predicted_ids</span><span class="p">,</span> <span class="n">skip_special_tokens</span><span class="o">=</span><span class="kc">True</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
                 <span class="k">return</span> <span class="n">txt</span>
         <span class="k">else</span><span class="p">:</span>
@@ -855,6 +902,8 @@
 <span class="sd">        * *paxa_poopeyasr* / *paxa_poopeyasr_fp32* / *paxa_poopeyasr_int8* / *paxa_poopeyasr_int4* - Paxa PoopeyASR 50M ONNX models (Thai/English/Isan, offline &amp; streaming with syllable timestamps)</span>
 <span class="sd">        * *pruksa* / *geniustree/pruksa* - Genius-Tree Pruksa 618M Offline FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)</span>
 <span class="sd">        * *pruksa_stream* / *geniustree/pruksa-stream* - Genius-Tree Pruksa-Stream 619M 560ms FastConformer-RNNT ONNX INT8 model (Thai/English/Isan, CC-BY-SA-4.0)</span>
+<span class="sd">        * *openthai_asr_edge* / *iapp/OpenThai2.1-ASR-Edge-20261205* (TDT head) / *openthai_asr_edge_ctc* (CTC head) - OpenThai2.1 ASR Edge 33M FastConformer ONNX model (CPU; open weights, OpenThai Community License 1.1)</span>
+<span class="sd">        * *openthai_asr_offline* / *iapp/OpenThai2.1-ASR-Offline-20261212* - OpenThai2.1 ASR Offline 809M Whisper model (open weights, OpenThai Community License 1.1; requires pythaiasr[torch])</span>
 <span class="sd">        * *airesearch/wav2vec2-large-xlsr-53-th* - AI RESEARCH - PyThaiNLP model (requires pythaiasr[torch])</span>
 <span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-newmm* - Thai Wav2Vec2 with CommonVoice V8 (newmm tokenizer) (+ language model, requires pythaiasr[torch])</span>
 <span class="sd">        * *wannaphong/wav2vec2-large-xlsr-53-th-cv8-deepcut* - Thai Wav2Vec2 with CommonVoice V8 (deepcut tokenizer) (+ language model, requires pythaiasr[torch])</span>
@@ -1165,6 +1214,8 @@
     <span class="s2">"PruksaStreamASR"</span><span class="p">,</span>
     <span class="s2">"PruksaStream"</span><span class="p">,</span>
     <span class="s2">"extract_pruksa_features"</span><span class="p">,</span>
+    <span class="s2">"OpenThaiASREdge"</span><span class="p">,</span>
+    <span class="s2">"OpenThaiEdgeASR"</span><span class="p">,</span>
     <span class="s2">"RealtimeStreamASR"</span><span class="p">,</span>
     <span class="s2">"StreamingTranscriber"</span><span class="p">,</span>
     <span class="s2">"NemotronStreamingASR"</span><span class="p">,</span>
@@ -1200,6 +1251,7 @@
     <span class="s2">"get_visai_openspeech_align_model_files"</span><span class="p">,</span>
     <span class="s2">"get_paxa_poopeyasr_model_files"</span><span class="p">,</span>
     <span class="s2">"get_pruksa_model_files"</span><span class="p">,</span>
+    <span class="s2">"get_openthai_asr_edge_model_files"</span><span class="p">,</span>
     <span class="s2">"download_file"</span><span class="p">,</span>
 <span class="p">]</span>
 

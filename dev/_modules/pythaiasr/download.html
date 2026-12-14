@@ -5,14 +5,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>pythaiasr.download &mdash; PyThaiASR 92b8a5e documentation</title>
+  <title>pythaiasr.download &mdash; PyThaiASR 94bf786 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
 
   
       <script src="../../_static/jquery.js?v=5d32c60e"></script>
       <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../../_static/documentation_options.js?v=5a8e8af0"></script>
+      <script src="../../_static/documentation_options.js?v=57fbd9ad"></script>
       <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/js/theme.js"></script>
@@ -1683,6 +1683,63 @@
             <span class="n">download_file</span><span class="p">(</span><span class="n">urls</span><span class="p">[</span><span class="n">key</span><span class="p">],</span> <span class="n">dest</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">paths</span></div>
 
+
+
+<span class="c1"># ==============================================================================</span>
+<span class="c1"># OpenThai2.1 ASR Edge ONNX Models (iApp Technology, OpenThai Community License 1.1)</span>
+<span class="c1"># ==============================================================================</span>
+
+<span class="n">OPENTHAI_ASR_EDGE_REPO</span> <span class="o">=</span> <span class="s2">"iapp/OpenThai2.1-ASR-Edge-20261205"</span>
+<span class="n">_OPENTHAI_ASR_EDGE_BASE</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"https://huggingface.co/</span><span class="si">{</span><span class="n">OPENTHAI_ASR_EDGE_REPO</span><span class="si">}</span><span class="s2">/resolve/main/onnx"</span>
+
+<span class="n">DEFAULT_OPENTHAI_ASR_EDGE_FILENAMES</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"encoder"</span><span class="p">:</span> <span class="s2">"encoder.onnx"</span><span class="p">,</span>
+    <span class="s2">"decoder_joint"</span><span class="p">:</span> <span class="s2">"decoder_joint.onnx"</span><span class="p">,</span>
+    <span class="s2">"ctc"</span><span class="p">:</span> <span class="s2">"ctc.onnx"</span><span class="p">,</span>
+    <span class="s2">"tokenizer"</span><span class="p">:</span> <span class="s2">"tokenizer.model"</span><span class="p">,</span>
+    <span class="s2">"meta"</span><span class="p">:</span> <span class="s2">"meta.json"</span><span class="p">,</span>
+<span class="p">}</span>
+
+<span class="n">DEFAULT_OPENTHAI_ASR_EDGE_URLS</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">key</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">_OPENTHAI_ASR_EDGE_BASE</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">fname</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">fname</span> <span class="ow">in</span> <span class="n">DEFAULT_OPENTHAI_ASR_EDGE_FILENAMES</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+<span class="p">}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">get_openthai_asr_edge_model_files</span><span class="p">(</span>
+    <span class="n">decoder</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"tdt"</span><span class="p">,</span>
+    <span class="n">model_dir</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">urls</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Ensure the OpenThai2.1 ASR Edge ONNX files exist locally.</span>
+
+<span class="sd">    The files are the ``onnx/`` folder of https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205 and are</span>
+<span class="sd">    downloaded to ``~/pythaiasr-data/openthai2.1-asr-edge-onnx/`` if missing. The TDT head needs the encoder</span>
+<span class="sd">    (115 MB) and the decoder/joint graph (26 MB); the CTC head is one graph with its own encoder (117 MB).</span>
+
+<span class="sd">    :param str decoder: ``"tdt"`` (default) or ``"ctc"``: download only the graphs that head needs.</span>
+<span class="sd">    :param Optional[str] model_dir: Directory to store/load model files.</span>
+<span class="sd">    :param Optional[Dict[str, str]] urls: Optional override for download URLs.</span>
+<span class="sd">    :return: Dictionary mapping ``encoder``, ``decoder_joint``, ``ctc``, ``tokenizer`` and ``meta`` to local paths.</span>
+<span class="sd">    """</span>
+    <span class="n">decoder</span> <span class="o">=</span> <span class="p">(</span><span class="n">decoder</span> <span class="ow">or</span> <span class="s2">"tdt"</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">decoder</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"tdt"</span><span class="p">,</span> <span class="s2">"ctc"</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unsupported decoder for OpenThai2.1 ASR Edge: </span><span class="si">{</span><span class="n">decoder</span><span class="si">}</span><span class="s2">. Choose 'tdt' or 'ctc'."</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">model_dir</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">model_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">get_pythaiasr_path</span><span class="p">(),</span> <span class="s2">"openthai2.1-asr-edge-onnx"</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">model_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">abspath</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">expanduser</span><span class="p">(</span><span class="n">model_dir</span><span class="p">))</span>
+    <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">urls</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">urls</span> <span class="o">=</span> <span class="n">DEFAULT_OPENTHAI_ASR_EDGE_URLS</span>
+
+    <span class="n">paths</span> <span class="o">=</span> <span class="p">{</span><span class="n">key</span><span class="p">:</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">model_dir</span><span class="p">,</span> <span class="n">fname</span><span class="p">)</span> <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">fname</span> <span class="ow">in</span> <span class="n">DEFAULT_OPENTHAI_ASR_EDGE_FILENAMES</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+    <span class="n">needed</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"tokenizer"</span><span class="p">,</span> <span class="s2">"meta"</span><span class="p">]</span> <span class="o">+</span> <span class="p">([</span><span class="s2">"ctc"</span><span class="p">]</span> <span class="k">if</span> <span class="n">decoder</span> <span class="o">==</span> <span class="s2">"ctc"</span> <span class="k">else</span> <span class="p">[</span><span class="s2">"encoder"</span><span class="p">,</span> <span class="s2">"decoder_joint"</span><span class="p">])</span>
+    <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">needed</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">paths</span><span class="p">[</span><span class="n">key</span><span class="p">])</span> <span class="ow">and</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">urls</span><span class="p">:</span>
+            <span class="n">download_file</span><span class="p">(</span><span class="n">urls</span><span class="p">[</span><span class="n">key</span><span class="p">],</span> <span class="n">paths</span><span class="p">[</span><span class="n">key</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">paths</span>
 </pre></div>
 
            </div>
